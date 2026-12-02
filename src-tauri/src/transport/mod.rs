@@ -18,7 +18,7 @@ use tokio::sync::mpsc;
 use crate::error::{AppError, TransportError};
 use crate::types::{ChannelRole, ConnectionId, ConnectionState, Direction};
 
-pub use config::TransportConfig;
+pub use config::{ForwardConfig, TransportConfig};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]

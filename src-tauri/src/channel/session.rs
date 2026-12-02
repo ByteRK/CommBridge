@@ -6,6 +6,7 @@ use serde::Serialize;
 use crate::channel::ring_buffer::{BufferedChunk, ChunkRing, DropNotice};
 use crate::channel::stats::{StatsSnapshot, StatsWindow};
 use crate::format;
+use crate::transport::config::TransportKind;
 use crate::transport::{ConnectionInfo, EventSink, SendTarget, Transport};
 use crate::types::{now_ms, ChannelRole, ChannelState, ConnectionId, Direction, DisplayFormat};
 
@@ -34,6 +35,7 @@ pub struct ChannelSnapshot {
 
 pub struct Session {
     pub role: ChannelRole,
+    pub kind: TransportKind,
     pub transport: Box<dyn Transport>,
     pub ring: ChunkRing,
     pub stats: StatsWindow,
@@ -41,15 +43,20 @@ pub struct Session {
     pub show_hex_offset: bool,
     pub state: ChannelState,
     pub connections: Vec<ConnectionInfo>,
-    next_seq: u64,
     rx_offset: u64,
     tx_offset: u64,
 }
 
 impl Session {
-    pub fn new(role: ChannelRole, transport: Box<dyn Transport>, max_bytes: usize) -> Self {
+    pub fn new(
+        role: ChannelRole,
+        kind: TransportKind,
+        transport: Box<dyn Transport>,
+        max_bytes: usize,
+    ) -> Self {
         Self {
             role,
+            kind,
             transport,
             ring: ChunkRing::new(max_bytes),
             stats: StatsWindow::new(now_ms()),
@@ -57,7 +64,6 @@ impl Session {
             show_hex_offset: false,
             state: ChannelState::Opening,
             connections: Vec::new(),
-            next_seq: 1,
             rx_offset: 0,
             tx_offset: 0,
         }
@@ -98,14 +104,8 @@ impl Session {
         self.transport.disconnect(connection_id).await
     }
 
-    /// Display sequence for locally generated frames (TX echo). Shares the
-    /// ordering counter with RX chunks so the UI can drop by sequence.
-    pub fn take_display_seq(&mut self) -> u64 {
-        let seq = self.next_seq;
-        self.next_seq = self.next_seq.saturating_add(1);
-        seq
-    }
-
+    /// Display sequence for locally generated frames (TX echo). Managed by the
+    /// channel manager so primary and forward frames share one ordering.
     pub fn tx_start_offset(&self) -> u64 {
         self.tx_offset
     }
@@ -144,19 +144,19 @@ impl Session {
 
     pub fn make_rx_chunk(
         &mut self,
+        display_seq: u64,
         bytes: Bytes,
         received_at_ms: u64,
         connection_id: ConnectionId,
     ) -> BufferedChunk {
         let chunk = BufferedChunk {
-            seq: self.next_seq,
+            display_seq,
             start_offset: self.rx_offset,
             received_at_ms,
             direction: Direction::Rx,
             connection_id,
             payload: bytes,
         };
-        self.next_seq = self.next_seq.saturating_add(1);
         self.rx_offset = self.rx_offset.saturating_add(chunk.payload.len() as u64);
         chunk
     }

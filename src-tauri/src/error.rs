@@ -17,7 +17,6 @@ pub enum ErrorCode {
     InvalidHex,
     InvalidConfig,
     ConfigNotWritable,
-    UnsupportedTransport,
     UnsupportedOperation,
     ChannelNotOpen,
     SendQueueFull,

@@ -131,3 +131,112 @@ impl TransportConfig {
         }
     }
 }
+
+/// Serial forwarding target for directed mode: a TCP client or a second serial
+/// port. Server mode uses a plain TCP server config.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum ForwardTarget {
+    TcpClient(TcpClientConfig),
+    Serial(SerialConfig),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "mode", rename_all = "camelCase")]
+pub enum ForwardConfig {
+    /// Bidirectional raw passthrough to one TCP client or one second serial port.
+    Directed { target: ForwardTarget },
+    /// Bidirectional raw passthrough to the single device that connects to the
+    /// TCP server.
+    Server { target: TcpServerConfig },
+}
+
+impl ForwardConfig {
+    pub fn to_transport_config(&self) -> TransportConfig {
+        match self {
+            Self::Directed { target } => match target {
+                ForwardTarget::TcpClient(config) => TransportConfig::TcpClient(config.clone()),
+                ForwardTarget::Serial(config) => TransportConfig::Serial(config.clone()),
+            },
+            Self::Server { target } => TransportConfig::TcpServer(target.clone()),
+        }
+    }
+
+    /// Serial forwarding is only valid when the primary channel is a serial
+    /// port and the directed target is not the same serial port.
+    pub fn validate_against(&self, source: &TransportConfig) -> Result<(), String> {
+        let TransportConfig::Serial(source_serial) = source else {
+            return Err("串口转发的源通道必须是串口".to_string());
+        };
+        if let Self::Directed {
+            target: ForwardTarget::Serial(target),
+        } = self
+        {
+            if source_serial
+                .port_name
+                .eq_ignore_ascii_case(&target.port_name)
+            {
+                return Err("转发目标串口不能与源串口相同".to_string());
+            }
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ForwardConfig, ForwardTarget, SerialConfig, StopBits, Parity, FlowControl, TransportConfig};
+
+    fn serial(port_name: &str) -> SerialConfig {
+        SerialConfig {
+            port_name: port_name.to_string(),
+            baud_rate: 115200,
+            data_bits: 8,
+            stop_bits: StopBits::One,
+            parity: Parity::None,
+            flow_control: FlowControl::None,
+        }
+    }
+
+    #[test]
+    fn forward_requires_serial_source() {
+        let forward = ForwardConfig::Server {
+            target: super::TcpServerConfig {
+                bind_address: "0.0.0.0".to_string(),
+                listen_port: 9001,
+            },
+        };
+        let tcp_source = TransportConfig::TcpServer(super::TcpServerConfig {
+            bind_address: "0.0.0.0".to_string(),
+            listen_port: 9002,
+        });
+        assert!(forward.validate_against(&tcp_source).is_err());
+        let serial_source = TransportConfig::Serial(serial("COM4"));
+        assert!(forward.validate_against(&serial_source).is_ok());
+    }
+
+    #[test]
+    fn directed_serial_target_must_differ_from_source() {
+        let source = TransportConfig::Serial(serial("COM4"));
+        let same = ForwardConfig::Directed {
+            target: ForwardTarget::Serial(serial("com4")),
+        };
+        assert!(same.validate_against(&source).is_err());
+        let other = ForwardConfig::Directed {
+            target: ForwardTarget::Serial(serial("COM5")),
+        };
+        assert!(other.validate_against(&source).is_ok());
+        let tcp_target = ForwardConfig::Directed {
+            target: ForwardTarget::TcpClient(super::TcpClientConfig {
+                remote_host: "127.0.0.1".to_string(),
+                remote_port: 7000,
+                reconnect: super::ReconnectConfig {
+                    enabled: true,
+                    initial_delay_ms: 1000,
+                    max_delay_ms: 10000,
+                },
+            }),
+        };
+        assert!(tcp_target.validate_against(&source).is_ok());
+    }
+}

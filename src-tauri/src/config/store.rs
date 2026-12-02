@@ -169,16 +169,28 @@ mod tests {
 
     use super::ConfigStore;
     use crate::config::model::{AppConfig, Theme, UiConfig};
-    use crate::transport::config::{TcpServerConfig, TransportConfig};
+    use crate::transport::config::{
+        ForwardConfig, SerialConfig, StopBits, TcpServerConfig, TransportConfig,
+    };
     use crate::types::DisplayFormat;
 
     fn sample_config() -> AppConfig {
         AppConfig {
             schema_version: 1,
-            last_channel: Some(TransportConfig::TcpServer(TcpServerConfig {
-                bind_address: "127.0.0.1".to_string(),
-                listen_port: 9001,
+            last_channel: Some(TransportConfig::Serial(SerialConfig {
+                port_name: "COM4".to_string(),
+                baud_rate: 115200,
+                data_bits: 8,
+                stop_bits: StopBits::One,
+                parity: crate::transport::config::Parity::None,
+                flow_control: crate::transport::config::FlowControl::None,
             })),
+            last_forward: Some(ForwardConfig::Server {
+                target: TcpServerConfig {
+                    bind_address: "127.0.0.1".to_string(),
+                    listen_port: 9001,
+                },
+            }),
             ui: UiConfig {
                 theme: Theme::Light,
                 format: DisplayFormat::Hex,
@@ -207,6 +219,7 @@ mod tests {
         let reopened = ConfigStore::new(directory.path());
         let view = reopened.view();
         assert_eq!(view.config.last_channel, sample_config().last_channel);
+        assert_eq!(view.config.last_forward, sample_config().last_forward);
         assert_eq!(view.config.ui.theme, Theme::Light);
     }
 

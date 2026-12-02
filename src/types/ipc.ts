@@ -83,6 +83,29 @@ export type TransportConfig =
   | WsClientConfig
   | WsServerConfig;
 
+/** 串口转发的定向目标：TCP 客户端或另一个串口。 */
+export type ForwardTarget =
+  | {
+      kind: 'tcpClient';
+      remoteHost: string;
+      remotePort: number;
+      reconnect: ReconnectConfig;
+    }
+  | {
+      kind: 'serial';
+      portName: string;
+      baudRate: number;
+      dataBits: number;
+      stopBits: 'one' | 'two';
+      parity: 'none' | 'odd' | 'even';
+      flowControl: 'none' | 'software' | 'hardware';
+    };
+
+/** 串口转发的目标通道；源通道必须是串口（primary）。 */
+export type ForwardConfig =
+  | { mode: 'directed'; target: ForwardTarget }
+  | { mode: 'server'; target: TcpServerConfig };
+
 /** Rust `SendTarget`：`"active"` | `{ connection: id }` | `"broadcast"`。 */
 export type SendTarget = 'active' | { connection: number } | 'broadcast';
 
@@ -165,6 +188,7 @@ export interface UiConfig {
 export interface AppConfig {
   schemaVersion: number;
   lastChannel: TransportConfig | null;
+  lastForward: ForwardConfig | null;
   ui: UiConfig;
 }
 

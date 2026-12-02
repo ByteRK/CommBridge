@@ -14,6 +14,9 @@ const props = defineProps<{
   state: ChannelState;
   connectionCount: number;
   persistenceEnabled: boolean;
+  forwardActive: boolean;
+  forwardState: ChannelState;
+  forwardStats: ChannelStats;
 }>();
 
 const bufferPercent = computed(() => {
@@ -57,6 +60,21 @@ const bufferText = computed(
     </span>
     <span>格式 {{ formatLabel(format) }}</span>
     <span>连接 {{ connectionCount }}</span>
+    <template v-if="forwardActive">
+      <span class="sep" />
+      <span
+        class="fwd-status"
+        :data-state="forwardState"
+        :title="`转发通道：${channelStateLabel(forwardState)}`"
+      >
+        <span class="state-icon">{{ channelStateIcon(forwardState) }}</span> FWD
+        {{ channelStateLabel(forwardState) }}
+      </span>
+      <span class="speed">
+        FWD ↓ {{ formatByteCount(forwardStats.rxBytesPerSecond) }}/s ↑
+        {{ formatByteCount(forwardStats.txBytesPerSecond) }}/s
+      </span>
+    </template>
     <span class="sep" />
     <span class="log-status" title="日志功能将在阶段 4 提供">
       <span class="state-icon">○</span> 日志 关
@@ -108,6 +126,29 @@ b {
 }
 
 .status-state[data-state="closed"] {
+  color: var(--color-text-muted);
+}
+
+.fwd-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-weight: 600;
+}
+
+.fwd-status[data-state="open"] {
+  color: var(--color-success);
+}
+
+.fwd-status[data-state="opening"] {
+  color: var(--color-warning);
+}
+
+.fwd-status[data-state="error"] {
+  color: var(--color-danger);
+}
+
+.fwd-status[data-state="closed"] {
   color: var(--color-text-muted);
 }
 

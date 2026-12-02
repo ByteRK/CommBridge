@@ -5,10 +5,16 @@
 // 直接用 v-model 绑定，最后由 draftToTransportConfig 转成 IPC 契约类型。
 
 import type {
+  ForwardConfig,
   ReconnectConfig,
   TransportConfig,
   TransportKind,
 } from './ipc';
+
+/** 串口转发模式：关闭 / 定向转发 / 服务端透传。 */
+export type ForwardMode = 'off' | 'directed' | 'server';
+/** 定向转发的目标类型。 */
+export type ForwardTargetKind = 'tcpClient' | 'serial';
 
 export interface TransportDraft {
   // serial
@@ -55,6 +61,23 @@ export interface TransportDraft {
   wsServerBindAddress: string;
   wsServerListenPort: number;
   wsServerSubprotocol: string;
+
+  // 串口转发（仅源通道 kind === 'serial' 可用；其他源类型不传 forward）
+  forwardMode: ForwardMode;
+  forwardTargetKind: ForwardTargetKind;
+  forwardTcpRemoteHost: string;
+  forwardTcpRemotePort: number;
+  forwardTcpReconnectEnabled: boolean;
+  forwardTcpReconnectInitialMs: number;
+  forwardTcpReconnectMaxMs: number;
+  forwardSerialPortName: string;
+  forwardSerialBaudRate: number;
+  forwardSerialDataBits: number;
+  forwardSerialStopBits: 'one' | 'two';
+  forwardSerialParity: 'none' | 'odd' | 'even';
+  forwardSerialFlowControl: 'none' | 'software' | 'hardware';
+  forwardServerBindAddress: string;
+  forwardServerListenPort: number;
 }
 
 export const TRANSPORT_KINDS: readonly TransportKind[] = [
@@ -116,6 +139,22 @@ export function createDefaultDraft(): TransportDraft {
     wsServerBindAddress: '0.0.0.0',
     wsServerListenPort: 9002,
     wsServerSubprotocol: '',
+
+    forwardMode: 'off',
+    forwardTargetKind: 'tcpClient',
+    forwardTcpRemoteHost: '127.0.0.1',
+    forwardTcpRemotePort: 7000,
+    forwardTcpReconnectEnabled: true,
+    forwardTcpReconnectInitialMs: 1000,
+    forwardTcpReconnectMaxMs: 10000,
+    forwardSerialPortName: 'COM5',
+    forwardSerialBaudRate: 115200,
+    forwardSerialDataBits: 8,
+    forwardSerialStopBits: 'one',
+    forwardSerialParity: 'none',
+    forwardSerialFlowControl: 'none',
+    forwardServerBindAddress: '0.0.0.0',
+    forwardServerListenPort: 7001,
   };
 }
 
@@ -267,4 +306,138 @@ export function applyTransportConfig(draft: TransportDraft, config: TransportCon
       draft.wsServerSubprotocol = config.subprotocol ?? '';
       break;
   }
+}
+
+export const FORWARD_MODE_LABELS: Record<ForwardMode, string> = {
+  off: '关闭',
+  directed: '定向转发',
+  server: '服务端透传',
+};
+
+/** 表单草稿 → IPC ForwardConfig；模式为关闭时返回 null（open_channel 传 null）。 */
+export function draftToForwardConfig(draft: TransportDraft): ForwardConfig | null {
+  if (draft.forwardMode === 'off') {
+    return null;
+  }
+  if (draft.forwardMode === 'server') {
+    return {
+      mode: 'server',
+      target: {
+        kind: 'tcpServer',
+        bindAddress: draft.forwardServerBindAddress.trim(),
+        listenPort: clampInt(draft.forwardServerListenPort, 1, 65535, 7001),
+      },
+    };
+  }
+  if (draft.forwardTargetKind === 'serial') {
+    return {
+      mode: 'directed',
+      target: {
+        kind: 'serial',
+        portName: draft.forwardSerialPortName.trim(),
+        baudRate: clampInt(draft.forwardSerialBaudRate, 50, 4_000_000, 115_200),
+        dataBits: clampInt(draft.forwardSerialDataBits, 5, 8, 8),
+        stopBits: draft.forwardSerialStopBits,
+        parity: draft.forwardSerialParity,
+        flowControl: draft.forwardSerialFlowControl,
+      },
+    };
+  }
+  return {
+    mode: 'directed',
+    target: {
+      kind: 'tcpClient',
+      remoteHost: draft.forwardTcpRemoteHost.trim(),
+      remotePort: clampInt(draft.forwardTcpRemotePort, 1, 65535, 7000),
+      reconnect: makeReconnect(
+        draft.forwardTcpReconnectEnabled,
+        draft.forwardTcpReconnectInitialMs,
+        draft.forwardTcpReconnectMaxMs,
+      ),
+    },
+  };
+}
+
+/** 持久化配置 → 表单草稿；null 表示转发关闭。 */
+export function applyForwardConfig(draft: TransportDraft, forward: ForwardConfig | null): void {
+  if (!forward) {
+    draft.forwardMode = 'off';
+    return;
+  }
+  if (forward.mode === 'server') {
+    draft.forwardMode = 'server';
+    draft.forwardServerBindAddress = forward.target.bindAddress;
+    draft.forwardServerListenPort = forward.target.listenPort;
+    return;
+  }
+  draft.forwardMode = 'directed';
+  const target = forward.target;
+  if (target.kind === 'serial') {
+    draft.forwardTargetKind = 'serial';
+    draft.forwardSerialPortName = target.portName;
+    draft.forwardSerialBaudRate = target.baudRate;
+    draft.forwardSerialDataBits = target.dataBits;
+    draft.forwardSerialStopBits = target.stopBits;
+    draft.forwardSerialParity = target.parity;
+    draft.forwardSerialFlowControl = target.flowControl;
+    return;
+  }
+  draft.forwardTargetKind = 'tcpClient';
+  draft.forwardTcpRemoteHost = target.remoteHost;
+  draft.forwardTcpRemotePort = target.remotePort;
+  draft.forwardTcpReconnectEnabled = target.reconnect.enabled;
+  draft.forwardTcpReconnectInitialMs = target.reconnect.initialDelayMs;
+  draft.forwardTcpReconnectMaxMs = target.reconnect.maxDelayMs;
+}
+
+/** 转发目标摘要：定向显示 TCP/串口，服务端显示监听地址。 */
+export function describeForwardConfig(forward: ForwardConfig): string {
+  if (forward.mode === 'server') {
+    return `${forward.target.bindAddress}:${forward.target.listenPort}`;
+  }
+  if (forward.target.kind === 'serial') {
+    return `串口 ${forward.target.portName}`;
+  }
+  return `TCP ${forward.target.remoteHost}:${forward.target.remotePort}`;
+}
+
+function isInvalidPort(value: unknown): boolean {
+  const port = Number(value);
+  return !Number.isInteger(port) || port < 1 || port > 65535;
+}
+
+/**
+ * 打开前的前端校验，与后端 validate_against 保持一致的可见提示：
+ * 源串口不能作为定向串口目标；地址/端口不能为空。
+ */
+export function validateForwardDraft(draft: TransportDraft): string {
+  if (draft.forwardMode === 'off') {
+    return '';
+  }
+  if (draft.forwardMode === 'server') {
+    if (draft.forwardServerBindAddress.trim() === '') {
+      return '请填写转发监听地址';
+    }
+    if (isInvalidPort(draft.forwardServerListenPort)) {
+      return '转发监听端口需在 1-65535 之间';
+    }
+    return '';
+  }
+  if (draft.forwardTargetKind === 'serial') {
+    const target = draft.forwardSerialPortName.trim();
+    if (target === '') {
+      return '请选择转发目标串口';
+    }
+    if (target.toLowerCase() === draft.serialPortName.trim().toLowerCase()) {
+      return '转发目标串口不能与源串口相同';
+    }
+    return '';
+  }
+  if (draft.forwardTcpRemoteHost.trim() === '') {
+    return '请填写转发目标的远端地址';
+  }
+  if (isInvalidPort(draft.forwardTcpRemotePort)) {
+    return '转发目标端口需在 1-65535 之间';
+  }
+  return '';
 }

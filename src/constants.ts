@@ -1,7 +1,7 @@
 // 前端常量：高频刷新间隔、配置持久化防抖、界面版本号等。
 
-/** 阶段 2 UI 版本号（与发布版本保持一致）。 */
-export const APP_VERSION = '0.2.0';
+/** 阶段 3 UI 版本号（与发布版本保持一致）。 */
+export const APP_VERSION = '0.3.0';
 
 /** 接收缓冲批量刷新间隔；高频数据不进入 Vue 深层响应式。 */
 export const FLUSH_INTERVAL_MS = 30;

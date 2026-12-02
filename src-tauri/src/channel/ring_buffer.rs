@@ -9,7 +9,8 @@ use crate::types::{ConnectionId, Direction};
 
 #[derive(Debug, Clone)]
 pub struct BufferedChunk {
-    pub seq: u64,
+    /// Globally ordered display sequence; unique across primary and forward.
+    pub display_seq: u64,
     pub start_offset: u64,
     pub received_at_ms: u64,
     pub direction: Direction,
@@ -19,7 +20,9 @@ pub struct BufferedChunk {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DropNotice {
-    pub oldest_seq: u64,
+    /// Display sequence of the oldest retained chunk; the UI drops everything
+    /// below it.
+    pub oldest_display_seq: u64,
     pub dropped_chunks: u64,
     pub dropped_bytes: u64,
 }
@@ -59,7 +62,10 @@ impl ChunkRing {
             return None;
         }
         Some(DropNotice {
-            oldest_seq: self.chunks.front().map_or(0, |chunk| chunk.seq),
+            oldest_display_seq: self
+                .chunks
+                .front()
+                .map_or(0, |chunk| chunk.display_seq),
             dropped_chunks,
             dropped_bytes,
         })
@@ -89,9 +95,9 @@ mod tests {
     use crate::types::Direction;
     use bytes::Bytes;
 
-    fn chunk(seq: u64, bytes: usize) -> BufferedChunk {
+    fn chunk(display_seq: u64, bytes: usize) -> BufferedChunk {
         BufferedChunk {
-            seq,
+            display_seq,
             start_offset: 0,
             received_at_ms: 0,
             direction: Direction::Rx,
@@ -108,7 +114,7 @@ mod tests {
         let notice = ring.push(chunk(3, 4)).expect("overflow should drop");
         assert_eq!(notice.dropped_chunks, 1);
         assert_eq!(notice.dropped_bytes, 4);
-        assert_eq!(notice.oldest_seq, 2);
+        assert_eq!(notice.oldest_display_seq, 2);
         assert_eq!(ring.total_bytes(), 8);
     }
 

@@ -3,6 +3,7 @@ import { computed, onMounted, onUnmounted, reactive, ref, shallowRef, watch } fr
 import type { Channel } from '@tauri-apps/api/core';
 import type { UnlistenFn } from '@tauri-apps/api/event';
 import ConnectionList from './components/ConnectionList.vue';
+import ForwardPanel from './components/ForwardPanel.vue';
 import HistoryPanel from './components/HistoryPanel.vue';
 import ReceivePanel from './components/ReceivePanel.vue';
 import SendPanel from './components/SendPanel.vue';
@@ -45,6 +46,7 @@ import type {
   ChannelStats,
   ConnectionInfo,
   DisplayFormat,
+  ForwardConfig,
   LineEnding,
   SerialPortInfo,
   SendTarget,
@@ -54,11 +56,17 @@ import type {
 } from './types/ipc';
 import type { SendHistoryItem } from './types/ui';
 import {
+  applyForwardConfig,
   applyTransportConfig,
   createDefaultDraft,
+  describeForwardConfig,
+  draftToForwardConfig,
   draftToTransportConfig,
+  FORWARD_MODE_LABELS,
   supportsConnectionList,
   TRANSPORT_LABELS,
+  validateForwardDraft,
+  type ForwardMode,
 } from './types/transportDraft';
 import { channelStateIcon, channelStateLabel } from './utils/format';
 import { sendTargetLabel } from './utils/sendTarget';
@@ -66,6 +74,17 @@ import { sendTargetLabel } from './utils/sendTarget';
 // ---------------------------------------------------------------------------
 // 低频 UI 状态。高频接收块只放 DisplayBuffer + shallowRef，30ms 批量刷新。
 // ---------------------------------------------------------------------------
+
+function createEmptyStats(): ChannelStats {
+  return {
+    rxBytesTotal: 0,
+    txBytesTotal: 0,
+    rxBytesPerSecond: 0,
+    txBytesPerSecond: 0,
+    bufferBytes: 0,
+    bufferLimitBytes: 0,
+  };
+}
 
 const transportKind = ref<TransportKind>('serial');
 /** 7 种传输的参数草稿（扁平结构，切换类型不丢已填值）。 */
@@ -93,21 +112,52 @@ const connections = ref<ConnectionInfo[]>([]);
 const disconnectingIds = ref<number[]>([]);
 const rightPanelVisible = ref(true);
 
+// 转发通道（角色 forward）：与 primary 并行推送状态/统计/连接列表。
+const forwardState = ref<ChannelState>('closed');
+const forwardError = ref('');
+const forwardConnections = ref<ConnectionInfo[]>([]);
+const forwardDisconnectingIds = ref<number[]>([]);
+const forwardStats = ref<ChannelStats>(createEmptyStats());
+/** 本次打开实际挂载的转发配置；null 表示未开启转发。 */
+const activeForward = ref<ForwardConfig | null>(null);
+
 const blocks = shallowRef<DisplayBlock[]>([]);
-const stats = ref<ChannelStats>({
-  rxBytesTotal: 0,
-  txBytesTotal: 0,
-  rxBytesPerSecond: 0,
-  txBytesPerSecond: 0,
-  bufferBytes: 0,
-  bufferLimitBytes: 0,
-});
+const stats = ref<ChannelStats>(createEmptyStats());
 
 const isOpen = computed(() => channelState.value === 'open');
 const isOpening = computed(() => channelState.value === 'opening');
 const canOpen = computed(() => !isOpen.value && !isOpening.value);
 const supportsConnections = computed(() => supportsConnectionList(transportKind.value));
 const transportLabel = computed(() => TRANSPORT_LABELS[transportKind.value]);
+
+// 转发面板/状态栏展示用：打开时以实际配置为准，关闭时预览草稿配置。
+const forwardConfigPreview = computed<ForwardConfig | null>(() =>
+  transportKind.value === 'serial' ? draftToForwardConfig(draft) : null,
+);
+const forwardMode = computed<ForwardMode>(() => {
+  const config = activeForward.value ?? forwardConfigPreview.value;
+  return config ? config.mode : 'off';
+});
+const forwardModeLabel = computed(() => FORWARD_MODE_LABELS[forwardMode.value]);
+const forwardIsServer = computed(() => forwardMode.value === 'server');
+const forwardActive = computed(() => activeForward.value !== null);
+const forwardPanelVisible = computed(
+  () =>
+    transportKind.value === 'serial' &&
+    (activeForward.value !== null || draft.forwardMode !== 'off'),
+);
+const forwardTargetSummary = computed(() => {
+  const config = activeForward.value ?? forwardConfigPreview.value;
+  return config ? describeForwardConfig(config) : '';
+});
+const forwardHint = computed(() => {
+  const config = activeForward.value;
+  if (!config) {
+    return '';
+  }
+  const modeText = config.mode === 'server' ? '服务端透传' : '定向转发';
+  return `转发已开启（${modeText} → ${describeForwardConfig(config)}）：自动双向透传；手动发送仅写入源串口。`;
+});
 
 // ---------------------------------------------------------------------------
 // 高频数据通道 + 批量刷新
@@ -181,10 +231,16 @@ function buildConfig(): TransportConfig {
   return draftToTransportConfig(transportKind.value, draft);
 }
 
+/** 仅串口源可挂转发；其他传输类型 open_channel 时传 null。 */
+function buildForwardConfig(): ForwardConfig | null {
+  return transportKind.value === 'serial' ? draftToForwardConfig(draft) : null;
+}
+
 function buildAppConfig(): AppConfig {
   return {
     schemaVersion: 1,
     lastChannel: buildConfig(),
+    lastForward: buildForwardConfig(),
     ui: {
       theme: theme.value,
       format: format.value,
@@ -228,14 +284,16 @@ function applyConfig(config: AppConfig): void {
   showHexOffset.value = config.ui.showHexOffset;
 
   const channel = config.lastChannel;
-  if (!channel) {
-    return;
+  if (channel) {
+    transportKind.value = channel.kind;
+    applyTransportConfig(draft, channel);
+    if (!supportsConnectionList(channel.kind)) {
+      sendTarget.value = 'active';
+    }
   }
-  transportKind.value = channel.kind;
-  applyTransportConfig(draft, channel);
-  if (!supportsConnectionList(channel.kind)) {
-    sendTarget.value = 'active';
-  }
+  applyForwardConfig(draft, config.lastForward);
+  activeForward.value = null;
+  resetForwardRuntime();
 }
 
 // ---------------------------------------------------------------------------
@@ -258,17 +316,40 @@ async function refreshPorts(): Promise<void> {
 async function handleOpen(): Promise<void> {
   channelError.value = '';
   sendError.value = '';
+  forwardError.value = '';
+  const forward = buildForwardConfig();
+  if (transportKind.value === 'serial') {
+    const forwardIssue = validateForwardDraft(draft);
+    if (forwardIssue) {
+      channelError.value = forwardIssue;
+      return;
+    }
+  }
   await persistConfig();
   channelState.value = 'opening';
+  resetForwardRuntime();
+  if (forward) {
+    forwardState.value = 'opening';
+  }
   try {
-    const snapshot = await openChannel(buildConfig());
+    const snapshot = await openChannel(buildConfig(), forward);
+    activeForward.value = forward;
     channelState.value = snapshot.state;
     stats.value = snapshot.stats;
     if (snapshot.format !== format.value || snapshot.showHexOffset !== showHexOffset.value) {
       await setDisplayFormat('primary', format.value, showHexOffset.value);
     }
   } catch (error) {
-    channelState.value = 'error';
+    // 转发打开失败时后端会回滚并关闭 primary；最终状态以事件为准，
+    // 这里只兜底把仍停留在 opening 的状态收尾。
+    activeForward.value = null;
+    if (forwardState.value === 'opening') {
+      forwardState.value = 'closed';
+    }
+    if (channelState.value === 'opening') {
+      channelState.value = 'closed';
+    }
+    forwardConnections.value = [];
     channelError.value = describeError(error);
   }
 }
@@ -281,11 +362,21 @@ function resetConnectionState(): void {
   }
 }
 
+function resetForwardRuntime(): void {
+  forwardState.value = 'closed';
+  forwardError.value = '';
+  forwardConnections.value = [];
+  forwardDisconnectingIds.value = [];
+  forwardStats.value = createEmptyStats();
+}
+
 async function handleClose(): Promise<void> {
   try {
     await closeChannel('primary');
     channelState.value = 'closed';
+    activeForward.value = null;
     resetConnectionState();
+    resetForwardRuntime();
   } catch (error) {
     channelError.value = describeError(error);
   }
@@ -348,6 +439,8 @@ function handleKindChange(kind: TransportKind): void {
   transportKind.value = kind;
   channelError.value = '';
   resetConnectionState();
+  activeForward.value = null;
+  resetForwardRuntime();
   if (kind === 'serial' && serialPorts.value.length === 0) {
     void refreshPorts();
   }
@@ -465,6 +558,23 @@ async function handleDisconnect(connectionId: number): Promise<void> {
   }
 }
 
+/** 服务端透传模式下断开 forward 通道上的设备。 */
+async function handleForwardDisconnect(connectionId: number): Promise<void> {
+  if (forwardDisconnectingIds.value.includes(connectionId)) {
+    return;
+  }
+  forwardDisconnectingIds.value = [...forwardDisconnectingIds.value, connectionId];
+  try {
+    await disconnectConnection('forward', connectionId);
+  } catch (error) {
+    noticeMessage.value = describeError(error);
+  } finally {
+    forwardDisconnectingIds.value = forwardDisconnectingIds.value.filter(
+      (id) => id !== connectionId,
+    );
+  }
+}
+
 // ---------------------------------------------------------------------------
 // 低频状态 watcher
 // ---------------------------------------------------------------------------
@@ -499,7 +609,17 @@ watch([sendContent, format], () => {
 async function registerEvents(): Promise<void> {
   unlistenFns.push(
     await onChannelStateChanged((payload) => {
-      if (payload.role !== 'primary') {
+      if (payload.role === 'forward') {
+        forwardState.value = payload.state;
+        if (payload.error) {
+          forwardError.value = payload.error;
+        } else if (payload.state === 'open') {
+          forwardError.value = '';
+        }
+        if (payload.state === 'closed') {
+          forwardConnections.value = [];
+          forwardDisconnectingIds.value = [];
+        }
         return;
       }
       channelState.value = payload.state;
@@ -510,17 +630,26 @@ async function registerEvents(): Promise<void> {
       }
       if (payload.state === 'closed') {
         resetConnectionState();
+        // 后端关闭 primary 时会一并关闭 forward；事件顺序不保证，这里先收尾。
+        activeForward.value = null;
+        forwardState.value = 'closed';
+        forwardConnections.value = [];
+        forwardStats.value = createEmptyStats();
       }
     }),
     await onStatsUpdated((payload) => {
-      if (payload.role === 'primary') {
-        stats.value = payload.stats;
+      if (payload.role === 'forward') {
+        forwardStats.value = payload.stats;
+        return;
       }
+      stats.value = payload.stats;
     }),
     await onConnectionListChanged((payload) => {
-      if (payload.role === 'primary') {
-        connections.value = payload.connections;
+      if (payload.role === 'forward') {
+        forwardConnections.value = payload.connections;
+        return;
       }
+      connections.value = payload.connections;
     }),
     await onAppNotice((payload) => {
       noticeMessage.value = payload.message;
@@ -649,7 +778,7 @@ onUnmounted(() => {
           <p v-if="configPath" class="config-path" :title="configPath">配置：{{ configPath }}</p>
           <p v-if="!persistenceEnabled" class="notice">配置目录不可写，本次仅内存保存</p>
           <p class="hint">
-            阶段 2：UDP / UDP 广播 / WebSocket 客户端 / WebSocket 服务端已接入；串口转发在阶段 3。
+            阶段 3：串口转发（定向转发 / 服务端透传）已接入；日志与固定历史在阶段 4。
           </p>
         </div>
       </aside>
@@ -673,6 +802,7 @@ onUnmounted(() => {
           :is-sending="isSending"
           :error="sendError"
           :info="sendInfo"
+          :forward-hint="forwardHint"
           @content-change="handleContentChange"
           @format-change="handleFormatChangeFromPanel"
           @line-ending-change="lineEnding = $event"
@@ -682,7 +812,22 @@ onUnmounted(() => {
       </section>
 
       <aside v-show="rightPanelVisible" class="right-panel">
+        <ForwardPanel
+          v-if="forwardPanelVisible"
+          :state="forwardState"
+          :mode-label="forwardModeLabel"
+          :target-summary="forwardTargetSummary"
+          :is-server="forwardIsServer"
+          :active="forwardActive"
+          :error="forwardError"
+          :stats="forwardStats"
+          :connections="forwardConnections"
+          :disconnecting-ids="forwardDisconnectingIds"
+          :can-disconnect="isOpen"
+          @disconnect="handleForwardDisconnect"
+        />
         <ConnectionList
+          v-else
           :connections="connections"
           :target="sendTarget"
           :supports-connections="supportsConnections"
@@ -701,6 +846,9 @@ onUnmounted(() => {
       :state="channelState"
       :connection-count="connections.length"
       :persistence-enabled="persistenceEnabled"
+      :forward-active="forwardActive"
+      :forward-state="forwardState"
+      :forward-stats="forwardStats"
     />
   </div>
 </template>

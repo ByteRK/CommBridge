@@ -7,13 +7,30 @@ import {
   formatByteCount,
 } from '../utils/format';
 
-const props = defineProps<{
-  connections: ConnectionInfo[];
-  target: SendTarget;
-  supportsConnections: boolean;
-  isOpen: boolean;
-  disconnectingIds: number[];
-}>();
+const props = withDefaults(
+  defineProps<{
+    connections: ConnectionInfo[];
+    target: SendTarget;
+    supportsConnections: boolean;
+    isOpen: boolean;
+    disconnectingIds: number[];
+    /** 标题，默认“连接”；转发面板内复用为“转发连接”。 */
+    heading?: string;
+    /** 是否显示“全部连接”广播按钮（转发连接列表不需要）。 */
+    showBroadcast?: boolean;
+    /** 是否显示“发送到此处”目标选择按钮（转发连接列表不需要）。 */
+    showTargetActions?: boolean;
+    emptyText?: string;
+    emptyHint?: string;
+  }>(),
+  {
+    heading: '连接',
+    showBroadcast: true,
+    showTargetActions: true,
+    emptyText: '暂无连接设备',
+    emptyHint: '当前传输类型无连接列表（服务端模式适用）',
+  },
+);
 
 const emit = defineEmits<{
   (event: 'target-change', target: SendTarget): void;
@@ -49,8 +66,9 @@ function disconnect(connectionId: number): void {
 <template>
   <section class="connection-panel">
     <div class="panel-head">
-      <h3>连接 <span class="count">{{ connections.length }}</span></h3>
+      <h3>{{ heading }} <span class="count">{{ connections.length }}</span></h3>
       <button
+        v-if="showBroadcast"
         class="ghost small"
         :class="{ active: isBroadcast }"
         :disabled="!supportsConnections"
@@ -62,17 +80,17 @@ function disconnect(connectionId: number): void {
     </div>
 
     <p v-if="!supportsConnections" class="muted empty">
-      当前传输类型无连接列表（服务端模式适用）
+      {{ emptyHint }}
     </p>
     <p v-else-if="connections.length === 0" class="muted empty">
-      暂无连接设备
+      {{ emptyText }}
     </p>
     <ul v-else class="connection-rows">
       <li
         v-for="connection in connections"
         :key="connection.id"
         class="connection-row"
-        :class="{ 'is-target': isTarget(connection.id) }"
+        :class="{ 'is-target': showTargetActions && isTarget(connection.id) }"
       >
         <div class="row-top">
           <span class="conn-label" :title="connection.label">{{ connection.label }}</span>
@@ -84,10 +102,11 @@ function disconnect(connectionId: number): void {
         <div class="row-meta">
           <span>收 {{ formatByteCount(connection.rxBytes) }}</span>
           <span>发 {{ formatByteCount(connection.txBytes) }}</span>
-          <span v-if="isTarget(connection.id)" class="target-tag">发送目标</span>
+          <span v-if="showTargetActions && isTarget(connection.id)" class="target-tag">发送目标</span>
         </div>
         <div class="row-actions">
           <button
+            v-if="showTargetActions"
             class="ghost small"
             :class="{ active: isTarget(connection.id) }"
             :disabled="!isOpen"

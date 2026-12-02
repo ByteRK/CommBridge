@@ -11,6 +11,7 @@ import type {
   ConfigView,
   ConnectionListEvent,
   DisplayFormat,
+  ForwardConfig,
   SendDataRequest,
   SendResult,
   SerialPortInfo,
@@ -28,8 +29,11 @@ export async function attachDataChannel(channel: Channel<ArrayBuffer>): Promise<
   await invoke('attach_data_channel', { channel });
 }
 
-export async function openChannel(config: TransportConfig): Promise<ChannelSnapshot> {
-  return invoke<ChannelSnapshot>('open_channel', { config });
+export async function openChannel(
+  config: TransportConfig,
+  forward: ForwardConfig | null = null,
+): Promise<ChannelSnapshot> {
+  return invoke<ChannelSnapshot>('open_channel', { config, forward });
 }
 
 export async function closeChannel(role: ChannelRole = 'primary'): Promise<void> {

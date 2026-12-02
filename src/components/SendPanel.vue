@@ -20,6 +20,8 @@ const props = defineProps<{
   isSending: boolean;
   error: string;
   info: string;
+  /** 串口转发开启时的提示；未开启为空串（不渲染）。 */
+  forwardHint: string;
 }>();
 
 const emit = defineEmits<{
@@ -81,6 +83,10 @@ function requestSend(): void {
       @keydown.ctrl.enter.prevent="requestSend"
       @keydown.meta.enter.prevent="requestSend"
     />
+
+    <p v-if="forwardHint" class="forward-hint" :title="forwardHint">
+      {{ forwardHint }}
+    </p>
 
     <div class="send-footer">
       <div class="send-options">
@@ -178,6 +184,19 @@ function requestSend(): void {
   gap: 4px;
   padding: 4px var(--space-2) 6px;
   border-top: 1px solid var(--color-border);
+}
+
+.forward-hint {
+  margin: 0;
+  padding: 2px var(--space-2);
+  overflow: hidden;
+  border-top: 1px solid var(--color-border);
+  background: rgba(74, 158, 255, 0.06);
+  color: var(--color-accent-weak);
+  font-size: 11px;
+  line-height: 16px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .send-options {

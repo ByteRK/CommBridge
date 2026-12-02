@@ -1,8 +1,12 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import type { SerialPortInfo, TransportKind } from '../types/ipc';
-import type { TransportDraft } from '../types/transportDraft';
-import { TRANSPORT_KINDS, TRANSPORT_LABELS } from '../types/transportDraft';
+import type { ForwardTargetKind, TransportDraft } from '../types/transportDraft';
+import {
+  TRANSPORT_KINDS,
+  TRANSPORT_LABELS,
+  validateForwardDraft,
+} from '../types/transportDraft';
 
 const props = defineProps<{
   kind: TransportKind;
@@ -30,6 +34,51 @@ function handleKindChange(event: Event): void {
   const value = (event.target as HTMLSelectElement).value as TransportKind;
   if (value !== props.kind) {
     emit('kind-change', value);
+  }
+}
+
+/** 定向转发的目标串口下拉：排除源串口；当前值非法时保留并标注。 */
+const forwardSerialOptions = computed<SerialPortInfo[]>(() => {
+  const source = props.draft.serialPortName.trim().toLowerCase();
+  const options = props.serialPorts.filter(
+    (port) => port.portName.trim().toLowerCase() !== source,
+  );
+  const current = props.draft.forwardSerialPortName.trim();
+  if (current === '' || options.some((port) => port.portName === current)) {
+    return options;
+  }
+  const sameAsSource = current.toLowerCase() === source;
+  return [
+    {
+      portName: current,
+      portType: sameAsSource ? '与源串口相同（非法）' : '未检测到',
+      vid: null,
+      pid: null,
+    },
+    ...options,
+  ];
+});
+
+/** 与后端 validate_against 一致的行内提示；空串表示可以打开。 */
+const forwardIssue = computed(() => validateForwardDraft(props.draft));
+
+function handleForwardTargetKindChange(event: Event): void {
+  const value = (event.target as HTMLSelectElement).value as ForwardTargetKind;
+  props.draft.forwardTargetKind = value;
+  if (value !== 'serial') {
+    return;
+  }
+  const source = props.draft.serialPortName.trim().toLowerCase();
+  const current = props.draft.forwardSerialPortName.trim();
+  const currentValid = current !== '' && current.toLowerCase() !== source;
+  if (currentValid) {
+    return;
+  }
+  const first = props.serialPorts.find(
+    (port) => port.portName.trim().toLowerCase() !== source,
+  );
+  if (first) {
+    props.draft.forwardSerialPortName = first.portName;
   }
 }
 </script>
@@ -113,6 +162,191 @@ function handleKindChange(event: Event): void {
             <option value="hardware">硬件</option>
           </select>
         </label>
+      </div>
+
+      <div class="forward-section">
+        <div class="section-head">
+          <span>串口转发</span>
+          <span class="section-note">raw 双向透传</span>
+        </div>
+
+        <label class="field">
+          <span class="label">转发模式</span>
+          <select v-model="draft.forwardMode" :disabled="disabled">
+            <option value="off">关闭</option>
+            <option value="directed">定向转发（TCP 客户端 / 串口）</option>
+            <option value="server">服务端透传（TCP 服务端）</option>
+          </select>
+        </label>
+
+        <template v-if="draft.forwardMode === 'directed'">
+          <label class="field">
+            <span class="label">目标类型</span>
+            <select
+              :value="draft.forwardTargetKind"
+              :disabled="disabled"
+              @change="handleForwardTargetKindChange"
+            >
+              <option value="tcpClient">TCP 客户端</option>
+              <option value="serial">串口</option>
+            </select>
+          </label>
+
+          <template v-if="draft.forwardTargetKind === 'tcpClient'">
+            <label class="field">
+              <span class="label">远端地址</span>
+              <input
+                v-model="draft.forwardTcpRemoteHost"
+                type="text"
+                placeholder="127.0.0.1"
+                :disabled="disabled"
+              />
+            </label>
+            <label class="field">
+              <span class="label">远端端口</span>
+              <input
+                v-model.number="draft.forwardTcpRemotePort"
+                type="number"
+                min="1"
+                max="65535"
+                :disabled="disabled"
+              />
+            </label>
+            <label class="check-row">
+              <input
+                v-model="draft.forwardTcpReconnectEnabled"
+                type="checkbox"
+                :disabled="disabled"
+              />
+              断线重连
+            </label>
+            <div class="field-grid">
+              <label class="field">
+                <span class="label">初始延迟 (ms)</span>
+                <input
+                  v-model.number="draft.forwardTcpReconnectInitialMs"
+                  type="number"
+                  min="100"
+                  step="100"
+                  :disabled="disabled || !draft.forwardTcpReconnectEnabled"
+                />
+              </label>
+              <label class="field">
+                <span class="label">最大延迟 (ms)</span>
+                <input
+                  v-model.number="draft.forwardTcpReconnectMaxMs"
+                  type="number"
+                  min="100"
+                  step="100"
+                  :disabled="disabled || !draft.forwardTcpReconnectEnabled"
+                />
+              </label>
+            </div>
+          </template>
+
+          <template v-else>
+            <label class="field">
+              <span class="label">目标串口</span>
+              <span class="inline">
+                <select v-model="draft.forwardSerialPortName" :disabled="disabled">
+                  <option
+                    v-if="forwardSerialOptions.length === 0"
+                    :value="draft.forwardSerialPortName"
+                  >
+                    {{ draft.forwardSerialPortName || '未检测到串口' }}
+                  </option>
+                  <option
+                    v-for="port in forwardSerialOptions"
+                    :key="port.portName"
+                    :value="port.portName"
+                  >
+                    {{ port.portName }} · {{ port.portType }}
+                  </option>
+                </select>
+                <button class="ghost small" :disabled="disabled" @click="emit('refresh-ports')">
+                  刷新
+                </button>
+              </span>
+            </label>
+            <label class="field">
+              <span class="label">波特率</span>
+              <input
+                v-model.number="draft.forwardSerialBaudRate"
+                type="number"
+                min="50"
+                max="4000000"
+                step="1"
+                :disabled="disabled"
+              />
+            </label>
+            <div class="field-grid">
+              <label class="field">
+                <span class="label">数据位</span>
+                <select v-model.number="draft.forwardSerialDataBits" :disabled="disabled">
+                  <option :value="5">5</option>
+                  <option :value="6">6</option>
+                  <option :value="7">7</option>
+                  <option :value="8">8</option>
+                </select>
+              </label>
+              <label class="field">
+                <span class="label">停止位</span>
+                <select v-model="draft.forwardSerialStopBits" :disabled="disabled">
+                  <option value="one">1</option>
+                  <option value="two">2</option>
+                </select>
+              </label>
+            </div>
+            <div class="field-grid">
+              <label class="field">
+                <span class="label">校验</span>
+                <select v-model="draft.forwardSerialParity" :disabled="disabled">
+                  <option value="none">无</option>
+                  <option value="odd">奇</option>
+                  <option value="even">偶</option>
+                </select>
+              </label>
+              <label class="field">
+                <span class="label">流控</span>
+                <select v-model="draft.forwardSerialFlowControl" :disabled="disabled">
+                  <option value="none">无</option>
+                  <option value="software">软件</option>
+                  <option value="hardware">硬件</option>
+                </select>
+              </label>
+            </div>
+          </template>
+        </template>
+
+        <template v-else-if="draft.forwardMode === 'server'">
+          <label class="field">
+            <span class="label">监听地址</span>
+            <input
+              v-model="draft.forwardServerBindAddress"
+              type="text"
+              placeholder="0.0.0.0"
+              :disabled="disabled"
+            />
+          </label>
+          <label class="field">
+            <span class="label">监听端口</span>
+            <input
+              v-model.number="draft.forwardServerListenPort"
+              type="number"
+              min="1"
+              max="65535"
+              :disabled="disabled"
+            />
+          </label>
+          <p class="hint">只允许一台设备接入；连接设备见右栏“串口转发”。</p>
+        </template>
+
+        <p v-else class="hint">转发关闭：只收发当前串口，不挂目标通道。</p>
+
+        <p v-if="forwardIssue" class="forward-error">{{ forwardIssue }}</p>
+        <p v-else-if="draft.forwardMode !== 'off'" class="hint">
+          打开通道时一并启动转发；源串口与目标通道双向原始透传。
+        </p>
       </div>
     </template>
 
@@ -342,6 +576,10 @@ function handleKindChange(event: Event): void {
       </label>
       <p class="hint">服务端最多允许一台设备连接；连接管理见右栏。</p>
     </template>
+
+    <p v-if="kind !== 'serial'" class="hint forward-scope">
+      串口转发仅在源通道为串口时可用。
+    </p>
   </section>
 </template>
 
@@ -390,5 +628,39 @@ function handleKindChange(event: Event): void {
 
 .hint {
   margin: 0;
+}
+
+.forward-section {
+  margin-top: var(--space-2);
+  padding-top: var(--space-2);
+  border-top: 1px solid var(--color-border);
+}
+
+.section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: var(--space-1);
+  color: var(--color-text);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.section-note {
+  color: var(--color-text-muted);
+  font-size: 10px;
+  font-weight: 400;
+}
+
+.forward-error {
+  margin: 0 0 var(--space-1);
+  color: var(--color-danger);
+  font-size: var(--font-size-small);
+}
+
+.forward-scope {
+  margin: var(--space-2) 0 0;
+  padding-top: var(--space-2);
+  border-top: 1px solid var(--color-border);
 }
 </style>

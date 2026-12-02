@@ -7,7 +7,7 @@ use crate::app::AppState;
 use crate::channel::manager::{SendDataRequest, SendResult, StatsEvent};
 use crate::channel::session::ChannelSnapshot;
 use crate::error::AppError;
-use crate::transport::TransportConfig;
+use crate::transport::{ForwardConfig, TransportConfig};
 use crate::types::{ChannelRole, ConnectionId, DisplayFormat};
 
 #[derive(Debug, Clone, serde::Deserialize)]
@@ -30,8 +30,9 @@ pub async fn attach_data_channel(
 pub async fn open_channel(
     state: State<'_, AppState>,
     config: TransportConfig,
+    forward: Option<ForwardConfig>,
 ) -> Result<ChannelSnapshot, AppError> {
-    state.manager.open(config).await
+    state.manager.open(config, forward).await
 }
 
 #[tauri::command]
@@ -55,8 +56,7 @@ pub async fn set_display_format(
     state
         .manager
         .set_format(request.role, request.format, request.show_hex_offset)
-        .await
-}
+        .await}
 
 #[tauri::command]
 pub async fn clear_buffer(state: State<'_, AppState>, role: ChannelRole) -> Result<(), AppError> {

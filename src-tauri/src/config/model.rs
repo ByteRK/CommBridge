@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::transport::TransportConfig;
+use crate::transport::{ForwardConfig, TransportConfig};
 use crate::types::DisplayFormat;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -34,7 +34,10 @@ impl Default for UiConfig {
 #[serde(rename_all = "camelCase")]
 pub struct AppConfig {
     pub schema_version: u32,
+    #[serde(default)]
     pub last_channel: Option<TransportConfig>,
+    #[serde(default)]
+    pub last_forward: Option<ForwardConfig>,
     pub ui: UiConfig,
 }
 
@@ -43,6 +46,7 @@ impl Default for AppConfig {
         Self {
             schema_version: 1,
             last_channel: None,
+            last_forward: None,
             ui: UiConfig::default(),
         }
     }
