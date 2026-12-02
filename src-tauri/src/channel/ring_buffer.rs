@@ -1,0 +1,122 @@
+//! Byte-capped ring of received chunks. The oldest whole chunk is dropped when
+//! the next chunk would exceed the configured payload-byte limit.
+
+use std::collections::VecDeque;
+
+use bytes::Bytes;
+
+use crate::types::{ConnectionId, Direction};
+
+#[derive(Debug, Clone)]
+pub struct BufferedChunk {
+    pub seq: u64,
+    pub start_offset: u64,
+    pub received_at_ms: u64,
+    pub direction: Direction,
+    pub connection_id: ConnectionId,
+    pub payload: Bytes,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DropNotice {
+    pub oldest_seq: u64,
+    pub dropped_chunks: u64,
+    pub dropped_bytes: u64,
+}
+
+#[derive(Debug)]
+pub struct ChunkRing {
+    max_bytes: usize,
+    total_bytes: usize,
+    chunks: VecDeque<BufferedChunk>,
+}
+
+impl ChunkRing {
+    pub fn new(max_bytes: usize) -> Self {
+        Self {
+            max_bytes,
+            total_bytes: 0,
+            chunks: VecDeque::new(),
+        }
+    }
+
+    pub fn push(&mut self, chunk: BufferedChunk) -> Option<DropNotice> {
+        let incoming = chunk.payload.len();
+        self.total_bytes = self.total_bytes.saturating_add(incoming);
+        self.chunks.push_back(chunk);
+
+        let mut dropped_chunks = 0_u64;
+        let mut dropped_bytes = 0_u64;
+        while self.total_bytes > self.max_bytes && self.chunks.len() > 1 {
+            if let Some(removed) = self.chunks.pop_front() {
+                dropped_chunks += 1;
+                dropped_bytes += removed.payload.len() as u64;
+                self.total_bytes = self.total_bytes.saturating_sub(removed.payload.len());
+            }
+        }
+
+        if dropped_chunks == 0 {
+            return None;
+        }
+        Some(DropNotice {
+            oldest_seq: self.chunks.front().map_or(0, |chunk| chunk.seq),
+            dropped_chunks,
+            dropped_bytes,
+        })
+    }
+
+    pub fn clear(&mut self) {
+        self.chunks.clear();
+        self.total_bytes = 0;
+    }
+
+    pub fn total_bytes(&self) -> usize {
+        self.total_bytes
+    }
+
+    pub fn max_bytes(&self) -> usize {
+        self.max_bytes
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = &BufferedChunk> {
+        self.chunks.iter()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{BufferedChunk, ChunkRing};
+    use crate::types::Direction;
+    use bytes::Bytes;
+
+    fn chunk(seq: u64, bytes: usize) -> BufferedChunk {
+        BufferedChunk {
+            seq,
+            start_offset: 0,
+            received_at_ms: 0,
+            direction: Direction::Rx,
+            connection_id: 0,
+            payload: Bytes::from(vec![0_u8; bytes]),
+        }
+    }
+
+    #[test]
+    fn drops_oldest_whole_chunk() {
+        let mut ring = ChunkRing::new(10);
+        assert!(ring.push(chunk(1, 4)).is_none());
+        assert!(ring.push(chunk(2, 4)).is_none());
+        let notice = ring.push(chunk(3, 4)).expect("overflow should drop");
+        assert_eq!(notice.dropped_chunks, 1);
+        assert_eq!(notice.dropped_bytes, 4);
+        assert_eq!(notice.oldest_seq, 2);
+        assert_eq!(ring.total_bytes(), 8);
+    }
+
+    #[test]
+    fn clear_resets_bytes() {
+        let mut ring = ChunkRing::new(10);
+        ring.push(chunk(1, 4));
+        ring.clear();
+        assert_eq!(ring.total_bytes(), 0);
+    }
+}

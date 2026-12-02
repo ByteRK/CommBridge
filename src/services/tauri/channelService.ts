@@ -1,0 +1,87 @@
+// 所有 Tauri 调用集中在这里；组件不直接 invoke。
+
+import { Channel, invoke } from '@tauri-apps/api/core';
+import { listen, type UnlistenFn } from '@tauri-apps/api/event';
+import type {
+  AppConfig,
+  AppNoticeEvent,
+  ChannelRole,
+  ChannelSnapshot,
+  ChannelStateEvent,
+  ConfigView,
+  ConnectionListEvent,
+  DisplayFormat,
+  SendDataRequest,
+  SendResult,
+  SerialPortInfo,
+  StatsEvent,
+  TransportConfig,
+} from '../../types/ipc';
+
+export function createDataChannel(onFrame: (buffer: ArrayBuffer) => void): Channel<ArrayBuffer> {
+  const channel = new Channel<ArrayBuffer>();
+  channel.onmessage = onFrame;
+  return channel;
+}
+
+export async function attachDataChannel(channel: Channel<ArrayBuffer>): Promise<void> {
+  await invoke('attach_data_channel', { channel });
+}
+
+export async function openChannel(config: TransportConfig): Promise<ChannelSnapshot> {
+  return invoke<ChannelSnapshot>('open_channel', { config });
+}
+
+export async function closeChannel(role: ChannelRole = 'primary'): Promise<void> {
+  await invoke('close_channel', { role });
+}
+
+export async function sendData(request: SendDataRequest): Promise<SendResult> {
+  return invoke<SendResult>('send_data', { request });
+}
+
+export async function setDisplayFormat(
+  role: ChannelRole,
+  format: DisplayFormat,
+  showHexOffset: boolean,
+): Promise<void> {
+  await invoke('set_display_format', { request: { role, format, showHexOffset } });
+}
+
+export async function clearBuffer(role: ChannelRole = 'primary'): Promise<void> {
+  await invoke('clear_buffer', { role });
+}
+
+export async function listSerialPorts(): Promise<SerialPortInfo[]> {
+  return invoke<SerialPortInfo[]>('list_serial_ports');
+}
+
+export async function getStats(): Promise<StatsEvent> {
+  return invoke<StatsEvent>('get_stats');
+}
+
+export async function loadConfig(): Promise<ConfigView> {
+  return invoke<ConfigView>('load_config');
+}
+
+export async function saveConfig(config: AppConfig): Promise<void> {
+  await invoke('save_config', { config });
+}
+
+export function onChannelStateChanged(handler: (payload: ChannelStateEvent) => void): Promise<UnlistenFn> {
+  return listen<ChannelStateEvent>('channel_state_changed', (event) => handler(event.payload));
+}
+
+export function onStatsUpdated(handler: (payload: StatsEvent) => void): Promise<UnlistenFn> {
+  return listen<StatsEvent>('stats_updated', (event) => handler(event.payload));
+}
+
+export function onConnectionListChanged(
+  handler: (payload: ConnectionListEvent) => void,
+): Promise<UnlistenFn> {
+  return listen<ConnectionListEvent>('connection_list_changed', (event) => handler(event.payload));
+}
+
+export function onAppNotice(handler: (payload: AppNoticeEvent) => void): Promise<UnlistenFn> {
+  return listen<AppNoticeEvent>('app_notice', (event) => handler(event.payload));
+}

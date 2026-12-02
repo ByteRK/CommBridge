@@ -1,0 +1,230 @@
+//! Load/save with a per-instance file lock and an atomic-ish replace.
+
+use std::fs::{self, File, OpenOptions};
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+
+use fs2::FileExt;
+
+use crate::config::model::{AppConfig, ConfigView};
+use crate::error::{AppError, ErrorCode};
+
+const CONFIG_FILE_NAME: &str = "commbridge.config.json";
+const LOCK_FILE_NAME: &str = ".commbridge.lock";
+const WRITE_PROBE_NAME: &str = ".commbridge.write-probe";
+const INVALID_BACKUP_NAME: &str = "commbridge.config.invalid.json";
+
+struct ConfigState {
+    config: AppConfig,
+    is_persistence_enabled: bool,
+    error: Option<String>,
+    _lock: Option<File>,
+}
+
+pub struct ConfigStore {
+    path: PathBuf,
+    state: Mutex<ConfigState>,
+}
+
+impl ConfigStore {
+    pub fn new(exe_dir: &Path) -> Self {
+        let path = exe_dir.join(CONFIG_FILE_NAME);
+        let lock_path = exe_dir.join(LOCK_FILE_NAME);
+        let mut error = None;
+        let mut is_enabled = probe_writable(exe_dir);
+
+        let lock = if is_enabled {
+            match try_lock(&lock_path) {
+                Ok(file) => Some(file),
+                Err(lock_error) => {
+                    is_enabled = false;
+                    error = Some(format!("另一个实例正在使用配置，本次不保存: {lock_error}"));
+                    None
+                }
+            }
+        } else {
+            error = Some("配置目录不可写，本次不保存配置".to_string());
+            None
+        };
+
+        let config = match load_config(&path, is_enabled) {
+            Ok(config) => config,
+            Err(load_error) => {
+                error = Some(load_error);
+                AppConfig::default()
+            }
+        };
+
+        Self {
+            path,
+            state: Mutex::new(ConfigState {
+                config,
+                is_persistence_enabled: is_enabled,
+                error,
+                _lock: lock,
+            }),
+        }
+    }
+
+    pub fn view(&self) -> ConfigView {
+        let state = match self.state.lock() {
+            Ok(state) => state,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        ConfigView {
+            config: state.config.clone(),
+            is_persistence_enabled: state.is_persistence_enabled,
+            error: state.error.clone(),
+            path: self.path.display().to_string(),
+        }
+    }
+
+    pub fn save(&self, mut config: AppConfig) -> Result<(), AppError> {
+        let mut state = match self.state.lock() {
+            Ok(state) => state,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        if !state.is_persistence_enabled {
+            return Err(AppError::new(
+                ErrorCode::ConfigNotWritable,
+                state
+                    .error
+                    .clone()
+                    .unwrap_or_else(|| "配置目录不可写".to_string()),
+            ));
+        }
+        config.schema_version = 1;
+        let serialized = serde_json::to_string_pretty(&config).map_err(|error| {
+            AppError::new(ErrorCode::InvalidConfig, format!("配置序列化失败: {error}"))
+        })?;
+        let temp_path = self.path.with_extension("json.tmp");
+        fs::write(&temp_path, serialized.as_bytes()).map_err(|error| {
+            AppError::new(
+                ErrorCode::ConfigNotWritable,
+                format!("写入临时配置失败: {error}"),
+            )
+        })?;
+        // Windows rename does not replace an existing file.
+        let _ = fs::remove_file(&self.path);
+        fs::rename(&temp_path, &self.path).map_err(|error| {
+            AppError::new(
+                ErrorCode::ConfigNotWritable,
+                format!("替换配置文件失败: {error}"),
+            )
+        })?;
+        state.config = config;
+        state.error = None;
+        Ok(())
+    }
+}
+
+fn probe_writable(directory: &Path) -> bool {
+    if fs::create_dir_all(directory).is_err() {
+        return false;
+    }
+    let probe = directory.join(WRITE_PROBE_NAME);
+    match fs::write(&probe, b"ok") {
+        Ok(()) => {
+            let _ = fs::remove_file(&probe);
+            true
+        }
+        Err(_) => false,
+    }
+}
+
+fn try_lock(lock_path: &Path) -> std::io::Result<File> {
+    let file = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(lock_path)?;
+    file.try_lock_exclusive()?;
+    Ok(file)
+}
+
+fn load_config(path: &Path, persistence_enabled: bool) -> Result<AppConfig, String> {
+    let text = match fs::read_to_string(path) {
+        Ok(text) => text,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(AppConfig::default())
+        }
+        Err(error) => return Err(format!("读取配置失败，回退默认值: {error}")),
+    };
+    match serde_json::from_str::<AppConfig>(&text) {
+        Ok(config) => Ok(config),
+        Err(error) => {
+            if persistence_enabled {
+                let backup = path.with_file_name(INVALID_BACKUP_NAME);
+                let _ = fs::copy(path, &backup);
+            }
+            Err(format!("配置解析失败，已回退默认值: {error}"))
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use tempfile::TempDir;
+
+    use super::ConfigStore;
+    use crate::config::model::{AppConfig, Theme, UiConfig};
+    use crate::transport::config::{TcpServerConfig, TransportConfig};
+    use crate::types::DisplayFormat;
+
+    fn sample_config() -> AppConfig {
+        AppConfig {
+            schema_version: 1,
+            last_channel: Some(TransportConfig::TcpServer(TcpServerConfig {
+                bind_address: "127.0.0.1".to_string(),
+                listen_port: 9001,
+            })),
+            ui: UiConfig {
+                theme: Theme::Light,
+                format: DisplayFormat::Hex,
+                show_hex_offset: true,
+            },
+        }
+    }
+
+    fn test_dir() -> TempDir {
+        let target = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target");
+        std::fs::create_dir_all(&target).expect("target dir");
+        tempfile::Builder::new()
+            .prefix("commbridge-config-")
+            .tempdir_in(target)
+            .expect("temp dir")
+    }
+
+    #[test]
+    fn save_and_reload_round_trip() {
+        let directory = test_dir();
+        let store = ConfigStore::new(directory.path());
+        assert!(store.view().is_persistence_enabled);
+        store.save(sample_config()).expect("save");
+        drop(store);
+
+        let reopened = ConfigStore::new(directory.path());
+        let view = reopened.view();
+        assert_eq!(view.config.last_channel, sample_config().last_channel);
+        assert_eq!(view.config.ui.theme, Theme::Light);
+    }
+
+    #[test]
+    fn invalid_config_falls_back_and_backs_up() {
+        let directory = test_dir();
+        std::fs::write(
+            directory.path().join("commbridge.config.json"),
+            b"{not json",
+        )
+        .expect("write invalid config");
+        let store = ConfigStore::new(directory.path());
+        let view = store.view();
+        assert!(view.error.is_some());
+        assert_eq!(view.config, AppConfig::default());
+        assert!(directory
+            .path()
+            .join("commbridge.config.invalid.json")
+            .exists());
+    }
+}

@@ -1,0 +1,16 @@
+node_modules/
+dist/
+.tmp-*/
+
+src-tauri/target/
+src-tauri/gen/
+webview-profile/
+commbridge.config.json
+commbridge.config.invalid.json
+commbridge.config.json.tmp
+.commbridge.lock
+
+*.log
+.DS_Store
+.idea/
+.vscode/

@@ -1,0 +1,97 @@
+//! CommBridge desktop application entry point.
+
+mod app;
+mod channel;
+mod commands;
+mod config;
+mod constants;
+mod error;
+mod format;
+mod ipc;
+mod transport;
+mod types;
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use tauri::Manager;
+
+use app::AppState;
+use channel::manager::ChannelManager;
+use config::ConfigStore;
+
+/// WebView2 fails to create a brand new profile under `%LOCALAPPDATA%` on some
+/// Windows hosts (security software / profile ACLs). The exe-adjacent profile
+/// is the portable default; fall back to the Tauri app-data path only when the
+/// exe directory is not writable.
+fn resolve_webview_profile(
+    app: &tauri::App,
+    exe_dir: &Path,
+) -> Result<PathBuf, Box<dyn std::error::Error>> {
+    let portable = exe_dir.join("webview-profile");
+    if is_writable_dir(&portable) {
+        return Ok(portable);
+    }
+    Ok(app.path().app_local_data_dir()?)
+}
+
+fn is_writable_dir(path: &Path) -> bool {
+    if std::fs::create_dir_all(path).is_err() {
+        return false;
+    }
+    let probe = path.join(".write-probe");
+    match std::fs::write(&probe, b"ok") {
+        Ok(()) => {
+            let _ = std::fs::remove_file(&probe);
+            true
+        }
+        Err(_) => false,
+    }
+}
+
+pub fn run() -> tauri::Result<()> {
+    let filter = tracing_subscriber::EnvFilter::try_from_default_env()
+        .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info"));
+    let _ = tracing_subscriber::fmt().with_env_filter(filter).try_init();
+
+    tauri::Builder::default()
+        .setup(|app| {
+            tracing::info!("CommBridge setup: start");
+            let exe = std::env::current_exe()?;
+            let exe_dir = exe.parent().ok_or_else(|| {
+                std::io::Error::new(std::io::ErrorKind::NotFound, "可执行文件没有父目录")
+            })?;
+            let manager = ChannelManager::spawn(app.handle().clone());
+            let config = Arc::new(ConfigStore::new(exe_dir));
+            app.manage(AppState { manager, config });
+
+            let profile = resolve_webview_profile(app, exe_dir)?;
+            tracing::info!(path = %profile.display(), "using WebView2 profile");
+            let window = tauri::WebviewWindowBuilder::new(
+                app,
+                "main",
+                tauri::WebviewUrl::App("index.html".into()),
+            )
+            .title("CommBridge")
+            .inner_size(1280.0, 800.0)
+            .min_inner_size(900.0, 640.0)
+            .data_directory(profile)
+            .build()?;
+            window.set_focus()?;
+            tracing::info!("CommBridge setup: done");
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            commands::channel::attach_data_channel,
+            commands::channel::open_channel,
+            commands::channel::close_channel,
+            commands::channel::send_data,
+            commands::channel::set_display_format,
+            commands::channel::clear_buffer,
+            commands::channel::get_stats,
+            commands::serial::list_serial_ports,
+            commands::config::load_config,
+            commands::config::save_config,
+        ])
+        .run(tauri::generate_context!())
+}
