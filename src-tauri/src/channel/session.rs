@@ -91,6 +91,57 @@ impl Session {
         Ok(written)
     }
 
+    pub async fn disconnect(
+        &mut self,
+        connection_id: ConnectionId,
+    ) -> Result<(), crate::error::TransportError> {
+        self.transport.disconnect(connection_id).await
+    }
+
+    /// Display sequence for locally generated frames (TX echo). Shares the
+    /// ordering counter with RX chunks so the UI can drop by sequence.
+    pub fn take_display_seq(&mut self) -> u64 {
+        let seq = self.next_seq;
+        self.next_seq = self.next_seq.saturating_add(1);
+        seq
+    }
+
+    pub fn tx_start_offset(&self) -> u64 {
+        self.tx_offset
+    }
+
+    pub fn format_bytes_at(&self, payload: &[u8], start_offset: u64) -> String {
+        format::format_bytes(self.format, payload, start_offset, self.show_hex_offset)
+    }
+
+    pub fn record_connection_rx(&mut self, connection_id: ConnectionId, bytes: usize) {
+        if let Some(info) = self
+            .connections
+            .iter_mut()
+            .find(|info| info.id == connection_id)
+        {
+            info.rx_bytes = info.rx_bytes.saturating_add(bytes as u64);
+        }
+    }
+
+    /// Attributes a TX payload to the server-side connection it was sent to.
+    pub fn record_connection_tx(&mut self, target: SendTarget, bytes: usize) {
+        let connection_id = match target {
+            SendTarget::Connection(id) => id,
+            SendTarget::Active | SendTarget::Broadcast => match self.connections.as_slice() {
+                [only] => only.id,
+                _ => return,
+            },
+        };
+        if let Some(info) = self
+            .connections
+            .iter_mut()
+            .find(|info| info.id == connection_id)
+        {
+            info.tx_bytes = info.tx_bytes.saturating_add(bytes as u64);
+        }
+    }
+
     pub fn make_rx_chunk(
         &mut self,
         bytes: Bytes,

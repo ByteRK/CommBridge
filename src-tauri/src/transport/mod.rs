@@ -5,10 +5,14 @@ pub mod config;
 pub mod serial;
 pub mod tcp_client;
 pub mod tcp_server;
+pub mod udp;
+pub mod udp_broadcast;
+pub mod ws_client;
+pub mod ws_server;
 
 use async_trait::async_trait;
 use bytes::Bytes;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc;
 
 use crate::error::{AppError, TransportError};
@@ -26,9 +30,21 @@ pub struct ConnectionInfo {
     pub tx_bytes: u64,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub enum SendTarget {
+    /// The only / currently active connection of the transport.
     Active,
+    /// A specific server-side connection id.
+    Connection(ConnectionId),
+    /// All server-side connections (at most one under the single-connection rule).
+    Broadcast,
+}
+
+impl Default for SendTarget {
+    fn default() -> Self {
+        Self::Active
+    }
 }
 
 #[derive(Debug)]
@@ -99,6 +115,15 @@ pub trait Transport: Send {
     ) -> Result<(), TransportError>;
     async fn send(&mut self, target: SendTarget, payload: Bytes) -> Result<(), TransportError>;
     async fn close(&mut self) -> Result<(), TransportError>;
+
+    /// Aborts one server-side connection. Client-style transports return an
+    /// explicit error instead of silently closing the whole channel.
+    async fn disconnect(&mut self, _connection_id: ConnectionId) -> Result<(), TransportError> {
+        Err(TransportError::new(
+            crate::error::ErrorCode::UnsupportedOperation,
+            "当前传输不支持断开指定连接",
+        ))
+    }
 }
 
 pub fn build_transport(kind: config::TransportKind) -> Result<Box<dyn Transport>, AppError> {
@@ -106,5 +131,11 @@ pub fn build_transport(kind: config::TransportKind) -> Result<Box<dyn Transport>
         config::TransportKind::Serial => Ok(Box::new(serial::SerialTransport::new())),
         config::TransportKind::TcpClient => Ok(Box::new(tcp_client::TcpClientTransport::new())),
         config::TransportKind::TcpServer => Ok(Box::new(tcp_server::TcpServerTransport::new())),
+        config::TransportKind::Udp => Ok(Box::new(udp::UdpTransport::new())),
+        config::TransportKind::UdpBroadcast => {
+            Ok(Box::new(udp_broadcast::UdpBroadcastTransport::new()))
+        }
+        config::TransportKind::WsClient => Ok(Box::new(ws_client::WsClientTransport::new())),
+        config::TransportKind::WsServer => Ok(Box::new(ws_server::WsServerTransport::new())),
     }
 }

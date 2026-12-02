@@ -1,19 +1,28 @@
 :root {
+  color-scheme: dark;
   --color-bg: #1e1f22;
   --color-panel: #2b2d30;
+  --color-panel-alt: #232528;
   --color-border: #3c3f41;
+  --color-border-strong: #4b4f52;
   --color-text: #dcdcdc;
   --color-text-muted: #9a9a9a;
   --color-accent: #4a9eff;
+  --color-accent-weak: #7fb2e2;
   --color-success: #4caf50;
   --color-warning: #ffb74d;
   --color-danger: #e57373;
   --color-hex: #ce9178;
   --color-timestamp: #6a9955;
+  /* 发送方向（TX）使用强调色弱化版；接收（RX）使用中性主文本色。 */
+  --color-tx: #8ab8e6;
+  --color-tx-row: rgba(74, 158, 255, 0.07);
+  --color-rx-row: transparent;
   --font-ui: "Segoe UI", "SF Pro Text", system-ui, sans-serif;
   --font-mono: "Cascadia Mono", "JetBrains Mono", "Fira Code", Consolas, monospace;
   --font-size-ui: 13px;
   --font-size-data: 13px;
+  --font-size-small: 11px;
   --radius-sm: 4px;
   --space-1: 4px;
   --space-2: 8px;
@@ -22,17 +31,28 @@
 }
 
 :root[data-theme="light"] {
+  color-scheme: light;
   --color-bg: #f5f5f5;
   --color-panel: #ffffff;
+  --color-panel-alt: #fafafa;
   --color-border: #d0d0d0;
+  --color-border-strong: #b4b4b4;
   --color-text: #333333;
   --color-text-muted: #666666;
+  --color-success: #2f7d32;
+  --color-warning: #a85f00;
+  --color-danger: #c62828;
   --color-hex: #a4522d;
   --color-timestamp: #3f7a3f;
+  --color-accent-weak: #2f6fb5;
+  --color-tx: #2f6fb5;
+  --color-tx-row: rgba(47, 111, 181, 0.07);
 }
 
 * {
   box-sizing: border-box;
+  scrollbar-width: thin;
+  scrollbar-color: var(--color-border) transparent;
 }
 
 html,
@@ -47,4 +67,163 @@ body {
   color: var(--color-text);
   font-family: var(--font-ui);
   font-size: var(--font-size-ui);
+  overflow: hidden;
+}
+
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--color-border);
+  border: 2px solid transparent;
+  border-radius: var(--radius-sm);
+  background-clip: padding-box;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: var(--color-border-strong);
+  background-clip: padding-box;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+/* 基础控件：小圆角、1px 边框、无外发光；各组件只补充布局。 */
+input,
+select,
+textarea,
+button {
+  font: inherit;
+  color: var(--color-text);
+  background: var(--color-bg);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  padding: 4px 6px;
+}
+
+select {
+  padding: 3px 4px;
+}
+
+input[type="number"] {
+  font-family: var(--font-mono);
+}
+
+input[type="checkbox"] {
+  width: 14px;
+  height: 14px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 2px;
+  background: transparent;
+  accent-color: var(--color-accent);
+}
+
+input:focus,
+select:focus,
+textarea:focus,
+button:focus-visible {
+  outline: 1px solid var(--color-accent);
+  outline-offset: 0;
+  border-color: var(--color-accent);
+}
+
+button {
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+button.primary {
+  background: var(--color-accent);
+  border-color: var(--color-accent);
+  color: #102030;
+  font-weight: 600;
+}
+
+button.ghost {
+  background: transparent;
+}
+
+button.danger {
+  background: transparent;
+  border-color: var(--color-danger);
+  color: var(--color-danger);
+}
+
+button.small {
+  padding: 2px 6px;
+  font-size: var(--font-size-small);
+}
+
+button.active,
+button.ghost.active {
+  border-color: var(--color-accent);
+  color: var(--color-accent);
+}
+
+/* 通用文本 / 布局工具类，组件里直接复用。 */
+.muted {
+  color: var(--color-text-muted);
+}
+
+.error {
+  color: var(--color-danger);
+  font-size: var(--font-size-small);
+}
+
+.notice {
+  color: var(--color-warning);
+  font-size: var(--font-size-small);
+}
+
+.hint {
+  color: var(--color-text-muted);
+  font-size: var(--font-size-small);
+}
+
+.count {
+  color: var(--color-text-muted);
+  font-family: var(--font-mono);
+  font-size: var(--font-size-small);
+}
+
+.spacer {
+  flex: 1;
+}
+
+.format-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 5px;
+  border: 1px solid var(--color-border-strong);
+  border-radius: 3px;
+  color: var(--color-text-muted);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  line-height: 16px;
+  letter-spacing: 0.04em;
+}
+
+.panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  min-height: 22px;
+}
+
+.panel-head h3 {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
 }

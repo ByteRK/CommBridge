@@ -18,7 +18,8 @@ use super::config::{TcpServerConfig, TransportConfig};
 use super::{ConnectionInfo, EventSink, SendTarget, Transport, TransportEvent};
 
 enum ServerCommand {
-    Send { payload: Bytes },
+    Send { target: SendTarget, payload: Bytes },
+    Disconnect { connection_id: ConnectionId },
 }
 
 enum ConnectionCommand {
@@ -71,17 +72,32 @@ impl Transport for TcpServerTransport {
         Ok(())
     }
 
-    async fn send(&mut self, _target: SendTarget, payload: Bytes) -> Result<(), TransportError> {
+    async fn send(&mut self, target: SendTarget, payload: Bytes) -> Result<(), TransportError> {
         let sender = self
             .command_tx
             .as_ref()
             .ok_or_else(|| TransportError::new(ErrorCode::ChannelNotOpen, "TCP 服务端尚未打开"))?;
         sender
-            .try_send(ServerCommand::Send { payload })
+            .try_send(ServerCommand::Send { target, payload })
             .map_err(|error| {
                 TransportError::new(
                     ErrorCode::SendQueueFull,
                     format!("TCP 服务端发送队列不可用: {error}"),
+                )
+            })
+    }
+
+    async fn disconnect(&mut self, connection_id: ConnectionId) -> Result<(), TransportError> {
+        let sender = self
+            .command_tx
+            .as_ref()
+            .ok_or_else(|| TransportError::new(ErrorCode::ChannelNotOpen, "TCP 服务端尚未打开"))?;
+        sender
+            .try_send(ServerCommand::Disconnect { connection_id })
+            .map_err(|error| {
+                TransportError::new(
+                    ErrorCode::SendQueueFull,
+                    format!("TCP 服务端断开队列不可用: {error}"),
                 )
             })
     }
@@ -177,8 +193,11 @@ async fn run_server(
             }
             command = commands.recv() => {
                 match command {
-                    Some(ServerCommand::Send { payload }) => {
-                        dispatch_send(&mut active, payload, &events).await;
+                    Some(ServerCommand::Send { target, payload }) => {
+                        dispatch_send(&mut active, target, payload, &events).await;
+                    }
+                    Some(ServerCommand::Disconnect { connection_id }) => {
+                        dispatch_disconnect(&mut active, connection_id, &events).await;
                     }
                     None => break,
                 }
@@ -226,11 +245,24 @@ fn spawn_connection(
     });
 }
 
-async fn dispatch_send(active: &mut Option<ActiveConnection>, payload: Bytes, events: &EventSink) {
-    let Some(connection) = active.as_ref() else {
+async fn dispatch_send(
+    active: &mut Option<ActiveConnection>,
+    target: SendTarget,
+    payload: Bytes,
+    events: &EventSink,
+) {
+    let connection = match target {
+        SendTarget::Broadcast | SendTarget::Active => active.as_ref(),
+        SendTarget::Connection(id) => active.as_ref().filter(|connection| connection.id == id),
+    };
+    let Some(connection) = connection else {
+        let message = match target {
+            SendTarget::Connection(id) => format!("连接 {id} 不存在或已断开"),
+            _ => "当前没有已连接的客户端".to_string(),
+        };
         events
             .send(TransportEvent::Error {
-                error: TransportError::new(ErrorCode::ChannelNotOpen, "当前没有已连接的客户端"),
+                error: TransportError::new(ErrorCode::ConnectionNotFound, message),
             })
             .await;
         return;
@@ -245,6 +277,28 @@ async fn dispatch_send(active: &mut Option<ActiveConnection>, payload: Bytes, ev
             })
             .await;
     }
+}
+
+async fn dispatch_disconnect(
+    active: &mut Option<ActiveConnection>,
+    connection_id: ConnectionId,
+    events: &EventSink,
+) {
+    let Some(connection) = active
+        .as_ref()
+        .filter(|connection| connection.id == connection_id)
+    else {
+        events
+            .send(TransportEvent::Error {
+                error: TransportError::new(
+                    ErrorCode::ConnectionNotFound,
+                    format!("连接 {connection_id} 不存在或已断开"),
+                ),
+            })
+            .await;
+        return;
+    };
+    let _ = connection.writer.try_send(ConnectionCommand::Disconnect);
 }
 
 async fn connection_loop(
@@ -416,6 +470,104 @@ mod tests {
             .await
             .expect("server close timeout")
             .expect("server close");
+    }
+
+    #[tokio::test]
+    async fn rejects_second_client_and_disconnects_active() {
+        let (event_tx, mut event_rx) = mpsc::channel(128);
+        let mut server = TcpServerTransport::new();
+        server
+            .open(
+                TransportConfig::TcpServer(TcpServerConfig {
+                    bind_address: "127.0.0.1".to_string(),
+                    listen_port: TEST_PORT + 1,
+                }),
+                EventSink::new(ChannelRole::Primary, event_tx.clone()),
+            )
+            .await
+            .expect("server open");
+
+        let mut first = TcpClientTransport::new();
+        first
+            .open(
+                TransportConfig::TcpClient(TcpClientConfig {
+                    remote_host: "127.0.0.1".to_string(),
+                    remote_port: TEST_PORT + 1,
+                    reconnect: ReconnectConfig {
+                        enabled: false,
+                        initial_delay_ms: 100,
+                        max_delay_ms: 1000,
+                    },
+                }),
+                EventSink::new(ChannelRole::Primary, event_tx.clone()),
+            )
+            .await
+            .expect("first client open");
+        let info = wait_for_connection(&mut event_rx).await;
+
+        // A second raw socket is accepted and immediately dropped by the server.
+        let _second = tokio::net::TcpStream::connect(("127.0.0.1", TEST_PORT + 1))
+            .await
+            .expect("second socket connects");
+        assert!(
+            wait_for(&mut event_rx, |event| matches!(
+                event,
+                TransportEvent::Error { error }
+                    if error.message.contains("只允许一台设备连接")
+            ))
+            .await,
+            "server should reject the second client"
+        );
+
+        server
+            .send(
+                SendTarget::Connection(info.id),
+                Bytes::from_static(b"targeted"),
+            )
+            .await
+            .expect("targeted send");
+        assert!(
+            wait_for(&mut event_rx, |event| matches!(
+                event,
+                TransportEvent::Data { bytes, .. } if bytes.as_ref() == b"targeted"
+            ))
+            .await,
+            "first client should receive the targeted payload"
+        );
+
+        server
+            .disconnect(info.id)
+            .await
+            .expect("disconnect command queued");
+        assert!(
+            wait_for(&mut event_rx, |event| matches!(
+                event,
+                TransportEvent::ConnectionClosed { connection_id, .. } if *connection_id == info.id
+            ))
+            .await,
+            "server should report the active connection closed"
+        );
+
+        let _ = first.close().await;
+        let _ = server.close().await;
+    }
+
+    async fn wait_for_connection(
+        receiver: &mut mpsc::Receiver<TaggedEvent>,
+    ) -> crate::transport::ConnectionInfo {
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+        while tokio::time::Instant::now() < deadline {
+            match timeout(Duration::from_millis(200), receiver.recv()).await {
+                Ok(Some(event)) => {
+                    if let TransportEvent::ConnectionOpened { info } = event.event {
+                        return info;
+                    }
+                }
+                Ok(None) => break,
+                Err(_) => {}
+            }
+        }
+        panic!("connection opened event not received");
     }
 
     async fn wait_for(

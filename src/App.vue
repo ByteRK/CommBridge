@@ -1,12 +1,32 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, shallowRef } from 'vue';
+import { computed, onMounted, onUnmounted, reactive, ref, shallowRef, watch } from 'vue';
 import type { Channel } from '@tauri-apps/api/core';
 import type { UnlistenFn } from '@tauri-apps/api/event';
+import ConnectionList from './components/ConnectionList.vue';
+import HistoryPanel from './components/HistoryPanel.vue';
+import ReceivePanel from './components/ReceivePanel.vue';
+import SendPanel from './components/SendPanel.vue';
+import StatusBar from './components/StatusBar.vue';
+import TransportConfigPanel from './components/TransportConfigPanel.vue';
+import {
+  APP_VERSION,
+  CONFIG_PERSIST_DEBOUNCE_MS,
+  FLUSH_INTERVAL_MS,
+  MAX_SEND_HISTORY_ITEMS,
+} from './constants';
+import {
+  decodeDataFrame,
+  FRAME_KIND_DROP,
+  FRAME_KIND_ENTRY,
+  FRAME_KIND_RESET,
+} from './display/binaryFrame';
+import { DisplayBuffer, type DisplayBlock } from './display/displayBuffer';
 import {
   attachDataChannel,
   clearBuffer,
   closeChannel,
   createDataChannel,
+  disconnectConnection,
   getStats,
   listSerialPorts,
   loadConfig,
@@ -19,40 +39,60 @@ import {
   sendData,
   setDisplayFormat,
 } from './services/tauri/channelService';
-import {
-  decodeDataFrame,
-  FRAME_KIND_DROP,
-  FRAME_KIND_ENTRY,
-  FRAME_KIND_RESET,
-} from './display/binaryFrame';
-import { DisplayBuffer, type DisplayBlock } from './display/displayBuffer';
 import type {
   AppConfig,
   ChannelState,
   ChannelStats,
   ConnectionInfo,
   DisplayFormat,
+  LineEnding,
   SerialPortInfo,
+  SendTarget,
   Theme,
   TransportConfig,
+  TransportKind,
 } from './types/ipc';
+import type { SendHistoryItem } from './types/ui';
+import {
+  applyTransportConfig,
+  createDefaultDraft,
+  draftToTransportConfig,
+  supportsConnectionList,
+  TRANSPORT_LABELS,
+} from './types/transportDraft';
+import { channelStateIcon, channelStateLabel } from './utils/format';
+import { sendTargetLabel } from './utils/sendTarget';
 
-type TransportKind = 'serial' | 'tcpClient' | 'tcpServer';
+// ---------------------------------------------------------------------------
+// 低频 UI 状态。高频接收块只放 DisplayBuffer + shallowRef，30ms 批量刷新。
+// ---------------------------------------------------------------------------
 
 const transportKind = ref<TransportKind>('serial');
+/** 7 种传输的参数草稿（扁平结构，切换类型不丢已填值）。 */
+const draft = reactive(createDefaultDraft());
+const theme = ref<Theme>('dark');
 const format = ref<DisplayFormat>('ascii');
 const showHexOffset = ref(false);
+const lineEnding = ref<LineEnding>('none');
 const channelState = ref<ChannelState>('closed');
-const errorMessage = ref('');
+const channelError = ref('');
 const noticeMessage = ref('');
 const persistenceEnabled = ref(true);
 const configPath = ref('');
 const hasOverflow = ref(false);
+
 const sendContent = ref('');
 const sendError = ref('');
+const sendInfo = ref('');
 const isSending = ref(false);
+const sendTarget = ref<SendTarget>('active');
+const sendHistory = ref<SendHistoryItem[]>([]);
+
 const serialPorts = ref<SerialPortInfo[]>([]);
 const connections = ref<ConnectionInfo[]>([]);
+const disconnectingIds = ref<number[]>([]);
+const rightPanelVisible = ref(true);
+
 const blocks = shallowRef<DisplayBlock[]>([]);
 const stats = ref<ChannelStats>({
   rxBytesTotal: 0,
@@ -63,45 +103,23 @@ const stats = ref<ChannelStats>({
   bufferLimitBytes: 0,
 });
 
-const serialPortName = ref('COM4');
-const baudRate = ref(115200);
-const dataBits = ref(8);
-const stopBits = ref<'one' | 'two'>('one');
-const parity = ref<'none' | 'odd' | 'even'>('none');
-const flowControl = ref<'none' | 'software' | 'hardware'>('none');
-const remoteHost = ref('127.0.0.1');
-const remotePort = ref(9000);
-const reconnectEnabled = ref(true);
-const initialDelayMs = ref(1000);
-const maxDelayMs = ref(10000);
-const bindAddress = ref('0.0.0.0');
-const listenPort = ref(9001);
+const isOpen = computed(() => channelState.value === 'open');
+const isOpening = computed(() => channelState.value === 'opening');
+const canOpen = computed(() => !isOpen.value && !isOpening.value);
+const supportsConnections = computed(() => supportsConnectionList(transportKind.value));
+const transportLabel = computed(() => TRANSPORT_LABELS[transportKind.value]);
+
+// ---------------------------------------------------------------------------
+// 高频数据通道 + 批量刷新
+// ---------------------------------------------------------------------------
 
 const displayBuffer = new DisplayBuffer();
 let flushTimer: number | null = null;
+let persistTimer: number | null = null;
 let dataChannel: Channel<ArrayBuffer> | null = null;
+let historySeq = 0;
+let configReady = false;
 const unlistenFns: UnlistenFn[] = [];
-
-const isOpen = computed(() => channelState.value === 'open');
-const stateLabel = computed(() => {
-  switch (channelState.value) {
-    case 'open':
-      return '已连接';
-    case 'opening':
-      return '连接中';
-    case 'error':
-      return '错误';
-    default:
-      return '断开';
-  }
-});
-const bufferPercent = computed(() => {
-  const limit = stats.value.bufferLimitBytes;
-  if (limit <= 0) {
-    return 0;
-  }
-  return Math.min(100, Math.round((stats.value.bufferBytes / limit) * 100));
-});
 
 function describeError(error: unknown): string {
   if (error instanceof Error) {
@@ -120,7 +138,7 @@ function scheduleFlush(): void {
   flushTimer = window.setTimeout(() => {
     flushTimer = null;
     blocks.value = displayBuffer.snapshot();
-  }, 30);
+  }, FLUSH_INTERVAL_MS);
 }
 
 function handleFrame(buffer: ArrayBuffer): void {
@@ -155,43 +173,53 @@ function handleFrame(buffer: ArrayBuffer): void {
   }
 }
 
+// ---------------------------------------------------------------------------
+// 配置构建 / 持久化
+// ---------------------------------------------------------------------------
+
 function buildConfig(): TransportConfig {
-  if (transportKind.value === 'serial') {
-    return {
-      kind: 'serial',
-      portName: serialPortName.value,
-      baudRate: baudRate.value,
-      dataBits: dataBits.value,
-      stopBits: stopBits.value,
-      parity: parity.value,
-      flowControl: flowControl.value,
-    };
-  }
-  if (transportKind.value === 'tcpClient') {
-    return {
-      kind: 'tcpClient',
-      remoteHost: remoteHost.value,
-      remotePort: remotePort.value,
-      reconnect: {
-        enabled: reconnectEnabled.value,
-        initialDelayMs: initialDelayMs.value,
-        maxDelayMs: maxDelayMs.value,
-      },
-    };
-  }
+  return draftToTransportConfig(transportKind.value, draft);
+}
+
+function buildAppConfig(): AppConfig {
   return {
-    kind: 'tcpServer',
-    bindAddress: bindAddress.value,
-    listenPort: listenPort.value,
+    schemaVersion: 1,
+    lastChannel: buildConfig(),
+    ui: {
+      theme: theme.value,
+      format: format.value,
+      showHexOffset: showHexOffset.value,
+    },
   };
 }
 
-function currentTheme(): Theme {
-  return document.documentElement.dataset.theme === 'light' ? 'light' : 'dark';
+async function persistConfig(): Promise<void> {
+  if (!configReady || !persistenceEnabled.value) {
+    return;
+  }
+  try {
+    await saveConfig(buildAppConfig());
+  } catch (error) {
+    noticeMessage.value = describeError(error);
+  }
 }
 
-function applyTheme(theme: Theme): void {
-  document.documentElement.dataset.theme = theme;
+function schedulePersist(): void {
+  if (!configReady || !persistenceEnabled.value) {
+    return;
+  }
+  if (persistTimer !== null) {
+    window.clearTimeout(persistTimer);
+  }
+  persistTimer = window.setTimeout(() => {
+    persistTimer = null;
+    void persistConfig();
+  }, CONFIG_PERSIST_DEBOUNCE_MS);
+}
+
+function applyTheme(next: Theme): void {
+  theme.value = next;
+  document.documentElement.dataset.theme = next;
 }
 
 function applyConfig(config: AppConfig): void {
@@ -204,72 +232,52 @@ function applyConfig(config: AppConfig): void {
     return;
   }
   transportKind.value = channel.kind;
-  if (channel.kind === 'serial') {
-    serialPortName.value = channel.portName;
-    baudRate.value = channel.baudRate;
-    dataBits.value = channel.dataBits;
-    stopBits.value = channel.stopBits;
-    parity.value = channel.parity;
-    flowControl.value = channel.flowControl;
-  } else if (channel.kind === 'tcpClient') {
-    remoteHost.value = channel.remoteHost;
-    remotePort.value = channel.remotePort;
-    reconnectEnabled.value = channel.reconnect.enabled;
-    initialDelayMs.value = channel.reconnect.initialDelayMs;
-    maxDelayMs.value = channel.reconnect.maxDelayMs;
-  } else {
-    bindAddress.value = channel.bindAddress;
-    listenPort.value = channel.listenPort;
+  applyTransportConfig(draft, channel);
+  if (!supportsConnectionList(channel.kind)) {
+    sendTarget.value = 'active';
   }
 }
 
-function buildAppConfig(): AppConfig {
-  return {
-    schemaVersion: 1,
-    lastChannel: buildConfig(),
-    ui: {
-      theme: currentTheme(),
-      format: format.value,
-      showHexOffset: showHexOffset.value,
-    },
-  };
-}
-
-async function persistConfig(): Promise<void> {
-  if (!persistenceEnabled.value) {
-    return;
-  }
-  try {
-    await saveConfig(buildAppConfig());
-  } catch (error) {
-    noticeMessage.value = describeError(error);
-  }
-}
+// ---------------------------------------------------------------------------
+// 串口枚举 / 通道开关 / 显示格式
+// ---------------------------------------------------------------------------
 
 async function refreshPorts(): Promise<void> {
   try {
-    serialPorts.value = await listSerialPorts();
-    const first = serialPorts.value[0];
-    if (first && !serialPorts.value.some((port) => port.portName === serialPortName.value)) {
-      serialPortName.value = first.portName;
+    const ports = await listSerialPorts();
+    serialPorts.value = ports;
+    const first = ports[0];
+    if (first && !ports.some((port) => port.portName === draft.serialPortName)) {
+      draft.serialPortName = first.portName;
     }
   } catch (error) {
-    errorMessage.value = describeError(error);
+    channelError.value = describeError(error);
   }
 }
 
 async function handleOpen(): Promise<void> {
-  errorMessage.value = '';
+  channelError.value = '';
+  sendError.value = '';
   await persistConfig();
+  channelState.value = 'opening';
   try {
     const snapshot = await openChannel(buildConfig());
     channelState.value = snapshot.state;
     stats.value = snapshot.stats;
-    if (format.value !== snapshot.format) {
+    if (snapshot.format !== format.value || snapshot.showHexOffset !== showHexOffset.value) {
       await setDisplayFormat('primary', format.value, showHexOffset.value);
     }
   } catch (error) {
-    errorMessage.value = describeError(error);
+    channelState.value = 'error';
+    channelError.value = describeError(error);
+  }
+}
+
+function resetConnectionState(): void {
+  connections.value = [];
+  disconnectingIds.value = [];
+  if (sendTarget.value !== 'active') {
+    sendTarget.value = 'active';
   }
 }
 
@@ -277,32 +285,83 @@ async function handleClose(): Promise<void> {
   try {
     await closeChannel('primary');
     channelState.value = 'closed';
+    resetConnectionState();
   } catch (error) {
-    errorMessage.value = describeError(error);
+    channelError.value = describeError(error);
   }
 }
 
 async function handleClear(): Promise<void> {
+  hasOverflow.value = false;
+  displayBuffer.reset();
+  blocks.value = [];
+  if (!isOpen.value) {
+    return;
+  }
   try {
     await clearBuffer('primary');
-    displayBuffer.reset();
-    blocks.value = [];
-    hasOverflow.value = false;
   } catch (error) {
-    errorMessage.value = describeError(error);
+    channelError.value = describeError(error);
   }
 }
 
-async function handleFormatChange(): Promise<void> {
-  if (isOpen.value) {
-    try {
-      await setDisplayFormat('primary', format.value, showHexOffset.value);
-    } catch (error) {
-      errorMessage.value = describeError(error);
-    }
+async function applyDisplayFormat(): Promise<void> {
+  if (!isOpen.value) {
+    return;
   }
-  await persistConfig();
+  try {
+    await setDisplayFormat('primary', format.value, showHexOffset.value);
+  } catch (error) {
+    channelError.value = describeError(error);
+  }
 }
+
+async function handleFormatChange(event: Event): Promise<void> {
+  const value = (event.target as HTMLSelectElement).value as DisplayFormat;
+  if (value === format.value) {
+    return;
+  }
+  format.value = value;
+  await applyDisplayFormat();
+  schedulePersist();
+}
+
+function handleFormatChangeFromPanel(value: DisplayFormat): void {
+  if (value === format.value) {
+    return;
+  }
+  format.value = value;
+  void applyDisplayFormat();
+  schedulePersist();
+}
+
+async function handleOffsetChange(event: Event): Promise<void> {
+  showHexOffset.value = (event.target as HTMLInputElement).checked;
+  await applyDisplayFormat();
+  schedulePersist();
+}
+
+function handleKindChange(kind: TransportKind): void {
+  if (kind === transportKind.value) {
+    return;
+  }
+  transportKind.value = kind;
+  channelError.value = '';
+  resetConnectionState();
+  if (kind === 'serial' && serialPorts.value.length === 0) {
+    void refreshPorts();
+  }
+  schedulePersist();
+}
+
+function toggleTheme(): void {
+  applyTheme(theme.value === 'dark' ? 'light' : 'dark');
+  schedulePersist();
+}
+
+// ---------------------------------------------------------------------------
+// 发送：HEX 校验、目标、历史
+// ---------------------------------------------------------------------------
 
 function validateSend(): string {
   if (format.value !== 'hex') {
@@ -321,19 +380,64 @@ function validateSend(): string {
   return '';
 }
 
+function handleContentChange(value: string): void {
+  sendContent.value = value;
+  sendInfo.value = '';
+}
+
+function handleTargetChange(target: SendTarget): void {
+  sendTarget.value = target;
+}
+
+function recordHistory(
+  content: string,
+  sentFormat: DisplayFormat,
+  target: SendTarget,
+  targetText: string,
+  bytesWritten: number,
+): void {
+  historySeq += 1;
+  const item: SendHistoryItem = {
+    id: historySeq,
+    content,
+    format: sentFormat,
+    target,
+    targetLabel: targetText,
+    sentAtMs: Date.now(),
+    bytesWritten,
+  };
+  sendHistory.value = [item, ...sendHistory.value].slice(0, MAX_SEND_HISTORY_ITEMS);
+}
+
 async function handleSend(): Promise<void> {
+  sendInfo.value = '';
   sendError.value = validateSend();
-  if (sendError.value || sendContent.value.length === 0) {
+  if (sendError.value) {
     return;
   }
+  if (!isOpen.value) {
+    sendError.value = '通道未打开，无法发送';
+    return;
+  }
+  const content = sendContent.value;
+  if (content.length === 0) {
+    sendError.value = '发送内容为空';
+    return;
+  }
+  const sentFormat = format.value;
+  const target = sendTarget.value;
+  const targetText = sendTargetLabel(target, connections.value);
   isSending.value = true;
   try {
-    await sendData({
+    const result = await sendData({
       role: 'primary',
-      content: sendContent.value,
-      format: format.value,
-      lineEnding: 'none',
+      content,
+      format: sentFormat,
+      lineEnding: lineEnding.value,
+      target,
     });
+    sendInfo.value = `已发送 ${result.bytesWritten} 字节 → ${targetText}`;
+    recordHistory(content, sentFormat, target, targetText, result.bytesWritten);
   } catch (error) {
     sendError.value = describeError(error);
   } finally {
@@ -341,36 +445,87 @@ async function handleSend(): Promise<void> {
   }
 }
 
-function formatTime(timestampMs: number): string {
-  const date = new Date(timestampMs);
-  const hh = String(date.getHours()).padStart(2, '0');
-  const mm = String(date.getMinutes()).padStart(2, '0');
-  const ss = String(date.getSeconds()).padStart(2, '0');
-  const ms = String(date.getMilliseconds()).padStart(3, '0');
-  return `${hh}:${mm}:${ss}.${ms}`;
+function handleHistoryFill(item: SendHistoryItem): void {
+  sendContent.value = item.content;
+  sendError.value = '';
+  sendInfo.value = '';
 }
 
-function directionLabel(index: number): string {
-  return index === 1 ? 'TX' : index === 2 ? 'SYS' : 'RX';
-}
-
-function roleLabel(index: number): string {
-  return index === 1 ? 'FORWARD' : 'PRIMARY';
-}
-
-function formatByteCount(value: number): string {
-  if (value < 1024) {
-    return `${value} B`;
+async function handleDisconnect(connectionId: number): Promise<void> {
+  if (disconnectingIds.value.includes(connectionId)) {
+    return;
   }
-  if (value < 1024 * 1024) {
-    return `${(value / 1024).toFixed(1)} KiB`;
+  disconnectingIds.value = [...disconnectingIds.value, connectionId];
+  try {
+    await disconnectConnection('primary', connectionId);
+  } catch (error) {
+    noticeMessage.value = describeError(error);
+  } finally {
+    disconnectingIds.value = disconnectingIds.value.filter((id) => id !== connectionId);
   }
-  return `${(value / (1024 * 1024)).toFixed(2)} MiB`;
 }
 
-function toggleTheme(): void {
-  applyTheme(currentTheme() === 'light' ? 'dark' : 'light');
-  void persistConfig();
+// ---------------------------------------------------------------------------
+// 低频状态 watcher
+// ---------------------------------------------------------------------------
+
+// 配置面板改动 → 防抖持久化（仅内存模式自动跳过）。
+watch(draft, schedulePersist, { deep: true });
+
+// 连接随时可能变化：当前指定的发送目标消失时回落到“当前连接”。
+watch(connections, (list) => {
+  const target = sendTarget.value;
+  if (
+    typeof target === 'object' &&
+    !list.some((connection) => connection.id === target.connection)
+  ) {
+    sendTarget.value = 'active';
+  }
+});
+
+// HEX 行内校验：输入时实时反馈（非 HEX 模式清除输入类错误）。
+watch([sendContent, format], () => {
+  if (format.value === 'hex' && sendContent.value.trim().length > 0) {
+    sendError.value = validateSend();
+  } else if (sendError.value.startsWith('HEX')) {
+    sendError.value = '';
+  }
+});
+
+// ---------------------------------------------------------------------------
+// 事件注册 / 生命周期
+// ---------------------------------------------------------------------------
+
+async function registerEvents(): Promise<void> {
+  unlistenFns.push(
+    await onChannelStateChanged((payload) => {
+      if (payload.role !== 'primary') {
+        return;
+      }
+      channelState.value = payload.state;
+      if (payload.error) {
+        channelError.value = payload.error;
+      } else if (payload.state === 'open') {
+        channelError.value = '';
+      }
+      if (payload.state === 'closed') {
+        resetConnectionState();
+      }
+    }),
+    await onStatsUpdated((payload) => {
+      if (payload.role === 'primary') {
+        stats.value = payload.stats;
+      }
+    }),
+    await onConnectionListChanged((payload) => {
+      if (payload.role === 'primary') {
+        connections.value = payload.connections;
+      }
+    }),
+    await onAppNotice((payload) => {
+      noticeMessage.value = payload.message;
+    }),
+  );
 }
 
 onMounted(async () => {
@@ -378,38 +533,31 @@ onMounted(async () => {
   try {
     await attachDataChannel(dataChannel);
   } catch (error) {
-    errorMessage.value = describeError(error);
+    channelError.value = describeError(error);
   }
-  unlistenFns.push(
-    await onChannelStateChanged((payload) => {
-      channelState.value = payload.state;
-      errorMessage.value = payload.error ?? '';
-    }),
-    await onStatsUpdated((payload) => {
-      stats.value = payload.stats;
-    }),
-    await onConnectionListChanged((payload) => {
-      connections.value = payload.connections;
-    }),
-    await onAppNotice((payload) => {
-      noticeMessage.value = payload.message;
-    }),
-  );
+  try {
+    await registerEvents();
+  } catch (error) {
+    noticeMessage.value = describeError(error);
+  }
   await refreshPorts();
   try {
     const view = await loadConfig();
     persistenceEnabled.value = view.isPersistenceEnabled;
     configPath.value = view.path;
+    applyConfig(view.config);
     if (!view.isPersistenceEnabled) {
       noticeMessage.value = view.error ?? '配置目录不可写，本次不保存配置';
     }
-    applyConfig(view.config);
   } catch (error) {
     noticeMessage.value = describeError(error);
   }
+  configReady = true;
   try {
     const current = await getStats();
-    stats.value = current.stats;
+    if (current.role === 'primary') {
+      stats.value = current.stats;
+    }
   } catch {
     // 统计尚未就绪时保持零值，不打断界面。
   }
@@ -419,180 +567,141 @@ onUnmounted(() => {
   for (const unlisten of unlistenFns) {
     unlisten();
   }
+  unlistenFns.length = 0;
   if (flushTimer !== null) {
     window.clearTimeout(flushTimer);
+    flushTimer = null;
   }
+  if (persistTimer !== null) {
+    window.clearTimeout(persistTimer);
+    persistTimer = null;
+  }
+  dataChannel = null;
 });
 </script>
 
 <template>
   <div class="app-shell">
     <header class="toolbar">
-      <div class="brand">CommBridge</div>
-      <select v-model="transportKind" :disabled="isOpen">
-        <option value="serial">串口</option>
-        <option value="tcpClient">TCP 客户端</option>
-        <option value="tcpServer">TCP 服务端</option>
-      </select>
-      <button class="primary" :disabled="isOpen" @click="handleOpen">打开</button>
-      <button :disabled="!isOpen" @click="handleClose">关闭</button>
+      <div class="brand">
+        <span class="brand-name">CommBridge</span>
+        <span class="brand-version">v{{ APP_VERSION }}</span>
+      </div>
+      <span class="transport-badge">{{ transportLabel }}</span>
+      <button class="primary" :disabled="!canOpen" @click="handleOpen">
+        {{ isOpening ? '打开中…' : '打开' }}
+      </button>
+      <button
+        class="ghost"
+        :disabled="channelState === 'closed' || isOpening"
+        @click="handleClose"
+      >
+        关闭
+      </button>
       <span class="divider" />
-      <select v-model="format" @change="handleFormatChange">
-        <option value="ascii">ASCII</option>
-        <option value="utf8">UTF-8</option>
-        <option value="hex">HEX</option>
-      </select>
-      <label class="inline-check">
-        <input v-model="showHexOffset" type="checkbox" @change="handleFormatChange" />
-        偏移
+      <label class="toolbar-item">
+        格式
+        <select :value="format" @change="handleFormatChange">
+          <option value="ascii">ASCII</option>
+          <option value="utf8">UTF-8</option>
+          <option value="hex">HEX</option>
+        </select>
       </label>
-      <button class="ghost" @click="toggleTheme">主题</button>
-      <span class="state" :data-state="channelState">{{ stateLabel }}</span>
+      <label class="toolbar-check">
+        <input type="checkbox" :checked="showHexOffset" @change="handleOffsetChange" />
+        HEX 偏移
+      </label>
+      <span class="divider" />
+      <button class="ghost small" @click="toggleTheme">
+        {{ theme === 'dark' ? '☾ 深色' : '☀ 浅色' }}
+      </button>
+      <button
+        class="ghost small"
+        :class="{ active: rightPanelVisible }"
+        @click="rightPanelVisible = !rightPanelVisible"
+      >
+        右栏
+      </button>
+      <span class="spacer" />
+      <span
+        class="state-pill"
+        :data-state="channelState"
+        :title="channelError || channelStateLabel(channelState)"
+      >
+        <span class="state-icon">{{ channelStateIcon(channelState) }}</span>
+        {{ channelStateLabel(channelState) }}
+      </span>
     </header>
 
-    <main class="workspace">
+    <main class="workspace" :class="{ 'right-collapsed': !rightPanelVisible }">
       <aside class="left-panel">
-        <h3>当前通道</h3>
-        <template v-if="transportKind === 'serial'">
-          <label>
-            串口
-            <span class="row">
-              <select v-model="serialPortName">
-                <option v-for="port in serialPorts" :key="port.portName" :value="port.portName">
-                  {{ port.portName }} · {{ port.portType }}
-                </option>
-              </select>
-              <button class="ghost small" @click="refreshPorts">刷新</button>
-            </span>
-          </label>
-          <label>波特率 <input v-model.number="baudRate" type="number" min="50" /></label>
-          <label>
-            数据位
-            <select v-model.number="dataBits">
-              <option :value="5">5</option>
-              <option :value="6">6</option>
-              <option :value="7">7</option>
-              <option :value="8">8</option>
-            </select>
-          </label>
-          <label>
-            停止位
-            <select v-model="stopBits">
-              <option value="one">1</option>
-              <option value="two">2</option>
-            </select>
-          </label>
-          <label>
-            校验
-            <select v-model="parity">
-              <option value="none">无</option>
-              <option value="odd">奇</option>
-              <option value="even">偶</option>
-            </select>
-          </label>
-          <label>
-            流控
-            <select v-model="flowControl">
-              <option value="none">无</option>
-              <option value="software">软件</option>
-              <option value="hardware">硬件</option>
-            </select>
-          </label>
-        </template>
-
-        <template v-else-if="transportKind === 'tcpClient'">
-          <label>远端地址 <input v-model="remoteHost" type="text" /></label>
-          <label>远端端口 <input v-model.number="remotePort" type="number" min="1" max="65535" /></label>
-          <label class="inline-check">
-            <input v-model="reconnectEnabled" type="checkbox" />
-            断线重连
-          </label>
-          <label>初始重连(ms) <input v-model.number="initialDelayMs" type="number" min="100" /></label>
-          <label>最大重连(ms) <input v-model.number="maxDelayMs" type="number" min="100" /></label>
-        </template>
-
-        <template v-else>
-          <label>监听地址 <input v-model="bindAddress" type="text" /></label>
-          <label>监听端口 <input v-model.number="listenPort" type="number" min="1" max="65535" /></label>
-        </template>
-
-        <p v-if="errorMessage" class="error">{{ errorMessage }}</p>
-        <p v-if="noticeMessage" class="notice">{{ noticeMessage }}</p>
-        <p v-if="configPath" class="config-path">配置: {{ configPath }}</p>
+        <TransportConfigPanel
+          :kind="transportKind"
+          :draft="draft"
+          :serial-ports="serialPorts"
+          :disabled="isOpen || isOpening"
+          @kind-change="handleKindChange"
+          @refresh-ports="refreshPorts"
+        />
+        <div class="panel-notes">
+          <p v-if="channelError" class="error">{{ channelError }}</p>
+          <p v-if="noticeMessage" class="notice">{{ noticeMessage }}</p>
+          <p v-if="configPath" class="config-path" :title="configPath">配置：{{ configPath }}</p>
+          <p v-if="!persistenceEnabled" class="notice">配置目录不可写，本次仅内存保存</p>
+          <p class="hint">
+            阶段 2：UDP / UDP 广播 / WebSocket 客户端 / WebSocket 服务端已接入；串口转发在阶段 3。
+          </p>
+        </div>
       </aside>
 
       <section class="center-panel">
-        <div class="receive-pane">
-          <div class="pane-header">
-            <span>接收 / 发送</span>
-            <span class="pane-actions">
-              <button class="ghost small" @click="handleClear">清空</button>
-            </span>
-          </div>
-          <div v-if="hasOverflow" class="warning-bar">
-            缓冲区已达上限，已丢弃最旧数据
-            <button class="ghost small" @click="hasOverflow = false">关闭</button>
-          </div>
-          <div class="receive-list">
-            <div v-if="blocks.length === 0" class="empty">等待数据…</div>
-            <div v-for="block in blocks" :key="block.seq" class="block">
-              <div class="block-prefix">
-                <span class="timestamp">{{ formatTime(block.receivedAtMs) }}</span>
-                <span class="direction">{{ directionLabel(block.directionIndex) }}</span>
-                <span class="role">{{ roleLabel(block.roleIndex) }}</span>
-              </div>
-              <pre class="block-data">{{ block.text }}</pre>
-            </div>
-          </div>
-        </div>
-
-        <div class="send-pane">
-          <div class="pane-header">
-            <span>发送</span>
-            <span class="muted">{{ format.toUpperCase() }}</span>
-          </div>
-          <textarea
-            v-model="sendContent"
-            spellcheck="false"
-            placeholder="Ctrl+Enter 发送；HEX 模式输入带空格的十六进制"
-            @keydown.ctrl.enter.prevent="handleSend"
-          />
-          <div class="send-actions">
-            <span class="error">{{ sendError }}</span>
-            <button class="primary" :disabled="isSending" @click="handleSend">发送</button>
-          </div>
-        </div>
+        <ReceivePanel
+          :blocks="blocks"
+          :has-overflow="hasOverflow"
+          :state="channelState"
+          @clear="handleClear"
+          @dismiss-overflow="hasOverflow = false"
+        />
+        <SendPanel
+          :content="sendContent"
+          :format="format"
+          :line-ending="lineEnding"
+          :target="sendTarget"
+          :connections="connections"
+          :supports-connections="supportsConnections"
+          :is-open="isOpen"
+          :is-sending="isSending"
+          :error="sendError"
+          :info="sendInfo"
+          @content-change="handleContentChange"
+          @format-change="handleFormatChangeFromPanel"
+          @line-ending-change="lineEnding = $event"
+          @target-change="handleTargetChange"
+          @send="handleSend"
+        />
       </section>
 
-      <aside class="right-panel">
-        <h3>统计</h3>
-        <dl class="stats">
-          <dt>接收</dt><dd>{{ formatByteCount(stats.rxBytesTotal) }}</dd>
-          <dt>发送</dt><dd>{{ formatByteCount(stats.txBytesTotal) }}</dd>
-          <dt>接收速度</dt><dd>{{ formatByteCount(stats.rxBytesPerSecond) }}/s</dd>
-          <dt>发送速度</dt><dd>{{ formatByteCount(stats.txBytesPerSecond) }}/s</dd>
-          <dt>缓冲</dt><dd>{{ formatByteCount(stats.bufferBytes) }}</dd>
-        </dl>
-        <h3>连接</h3>
-        <div v-if="connections.length === 0" class="muted">暂无连接设备</div>
-        <ul v-else class="connection-list">
-          <li v-for="connection in connections" :key="connection.id">
-            <span>{{ connection.label }}</span>
-            <span class="muted">{{ connection.state }}</span>
-          </li>
-        </ul>
+      <aside v-show="rightPanelVisible" class="right-panel">
+        <ConnectionList
+          :connections="connections"
+          :target="sendTarget"
+          :supports-connections="supportsConnections"
+          :is-open="isOpen"
+          :disconnecting-ids="disconnectingIds"
+          @target-change="handleTargetChange"
+          @disconnect="handleDisconnect"
+        />
+        <HistoryPanel :items="sendHistory" @fill="handleHistoryFill" />
       </aside>
     </main>
 
-    <footer class="status-bar">
-      <span>RX {{ formatByteCount(stats.rxBytesTotal) }}</span>
-      <span>TX {{ formatByteCount(stats.txBytesTotal) }}</span>
-      <span>{{ formatByteCount(stats.rxBytesPerSecond) }}/s ↓</span>
-      <span>{{ formatByteCount(stats.txBytesPerSecond) }}/s ↑</span>
-      <span>缓冲 {{ bufferPercent }}%</span>
-      <span>格式 {{ format.toUpperCase() }}</span>
-      <span class="state" :data-state="channelState">{{ stateLabel }}</span>
-    </footer>
+    <StatusBar
+      :stats="stats"
+      :format="format"
+      :state="channelState"
+      :connection-count="connections.length"
+      :persistence-enabled="persistenceEnabled"
+    />
   </div>
 </template>
 
@@ -601,125 +710,120 @@ onUnmounted(() => {
   display: flex;
   flex-direction: column;
   height: 100%;
-  min-width: 900px;
+  min-width: 0;
+  overflow: hidden;
 }
 
 .toolbar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--space-2);
-  padding: var(--space-2) var(--space-3);
+  padding: 5px var(--space-3);
   border-bottom: 1px solid var(--color-border);
   background: var(--color-panel);
 }
 
 .brand {
-  font-weight: 650;
+  display: flex;
+  align-items: baseline;
+  gap: 5px;
+}
+
+.brand-name {
   color: var(--color-accent);
-  margin-right: var(--space-2);
+  font-weight: 650;
+  letter-spacing: 0.02em;
+}
+
+.brand-version {
+  color: var(--color-text-muted);
+  font-family: var(--font-mono);
+  font-size: 10px;
+}
+
+.transport-badge {
+  padding: 0 6px;
+  border: 1px solid var(--color-border);
+  border-radius: 3px;
+  color: var(--color-text-muted);
+  font-size: var(--font-size-small);
+  line-height: 18px;
 }
 
 .divider {
   width: 1px;
-  height: 20px;
+  height: 18px;
   background: var(--color-border);
-  margin: 0 var(--space-1);
+}
+
+.toolbar-item,
+.toolbar-check {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  color: var(--color-text-muted);
+  font-size: var(--font-size-small);
+}
+
+.toolbar-item select {
+  padding: 2px 4px;
+  font-size: 12px;
+}
+
+.state-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 8px;
+  border: 1px solid var(--color-border);
+  border-radius: 3px;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 20px;
+}
+
+.state-pill[data-state="open"] {
+  border-color: var(--color-success);
+  color: var(--color-success);
+}
+
+.state-pill[data-state="opening"] {
+  border-color: var(--color-warning);
+  color: var(--color-warning);
+}
+
+.state-pill[data-state="error"] {
+  border-color: var(--color-danger);
+  color: var(--color-danger);
+}
+
+.state-pill[data-state="closed"] {
+  color: var(--color-text-muted);
+}
+
+.state-icon {
+  font-size: 9px;
+  line-height: 1;
 }
 
 .workspace {
   display: grid;
-  grid-template-columns: 280px minmax(0, 1fr) 240px;
+  grid-template-columns: 264px minmax(0, 1fr) 288px;
   flex: 1;
   min-height: 0;
 }
 
-.left-panel,
-.right-panel {
-  background: var(--color-panel);
-  padding: var(--space-3);
-  overflow: auto;
+.workspace.right-collapsed {
+  grid-template-columns: 264px minmax(0, 1fr);
 }
 
 .left-panel {
+  min-height: 0;
+  padding: var(--space-2);
+  overflow: auto;
   border-right: 1px solid var(--color-border);
-}
-
-.right-panel {
-  border-left: 1px solid var(--color-border);
-}
-
-h3 {
-  margin: 0 0 var(--space-2);
-  font-size: 13px;
-  font-weight: 600;
-}
-
-label {
-  display: grid;
-  gap: var(--space-1);
-  margin-bottom: var(--space-2);
-  color: var(--color-text-muted);
-}
-
-label .row {
-  display: flex;
-  gap: var(--space-1);
-}
-
-input,
-select,
-textarea,
-button {
-  font: inherit;
-  color: var(--color-text);
-  background: var(--color-bg);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-sm);
-  padding: 5px 7px;
-}
-
-input:focus,
-select:focus,
-textarea:focus,
-button:focus-visible {
-  outline: 1px solid var(--color-accent);
-  border-color: var(--color-accent);
-}
-
-button {
-  cursor: pointer;
-}
-
-button:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
-}
-
-button.primary {
-  background: var(--color-accent);
-  border-color: var(--color-accent);
-  color: #102030;
-  font-weight: 600;
-}
-
-button.ghost {
-  background: transparent;
-}
-
-button.small {
-  padding: 2px 6px;
-  font-size: 12px;
-}
-
-.inline-check {
-  display: flex;
-  grid-template-columns: none;
-  align-items: center;
-  gap: var(--space-1);
-}
-
-.inline-check input {
-  width: auto;
+  background: var(--color-panel);
 }
 
 .center-panel {
@@ -727,172 +831,48 @@ button.small {
   flex-direction: column;
   min-width: 0;
   min-height: 0;
+  background: var(--color-bg);
 }
 
-.receive-pane {
+.right-panel {
   display: flex;
   flex-direction: column;
-  flex: 1;
-  min-height: 0;
-}
-
-.pane-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  padding: 6px var(--space-2);
-  border-bottom: 1px solid var(--color-border);
-  color: var(--color-text-muted);
-}
-
-.receive-list {
-  flex: 1;
-  min-height: 0;
-  overflow: auto;
-  font-family: var(--font-mono);
-  font-size: var(--font-size-data);
-  line-height: 1.45;
-}
-
-.block {
-  padding: var(--space-1) var(--space-2);
-  border-bottom: 1px solid var(--color-border);
-}
-
-.block-prefix {
-  display: flex;
   gap: var(--space-2);
-  color: var(--color-text-muted);
-  font-size: 12px;
-}
-
-.timestamp {
-  color: var(--color-timestamp);
-}
-
-.direction {
-  color: var(--color-accent);
-}
-
-.block-data {
-  margin: 2px 0 0;
-  white-space: pre;
-  overflow-x: auto;
-  color: var(--color-text);
-}
-
-.empty,
-.muted {
-  color: var(--color-text-muted);
-}
-
-.empty {
-  padding: var(--space-3);
-}
-
-.warning-bar {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  padding: 4px var(--space-2);
-  color: var(--color-warning);
-  border-bottom: 1px solid var(--color-border);
-}
-
-.send-pane {
-  display: flex;
-  flex-direction: column;
-  min-height: 160px;
-  border-top: 1px solid var(--color-border);
-}
-
-textarea {
-  flex: 1;
-  resize: none;
-  border: 0;
-  border-radius: 0;
-  font-family: var(--font-mono);
-  font-size: var(--font-size-data);
+  min-height: 0;
   padding: var(--space-2);
+  overflow: hidden;
+  border-left: 1px solid var(--color-border);
+  background: var(--color-panel);
 }
 
-.send-actions {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  padding: var(--space-1) var(--space-2);
+.panel-notes {
+  display: grid;
+  gap: 3px;
+  margin-top: var(--space-2);
+  padding-top: var(--space-2);
   border-top: 1px solid var(--color-border);
 }
 
-.error {
-  color: var(--color-danger);
-  font-size: 12px;
-}
-
-.notice {
-  color: var(--color-warning);
-  font-size: 12px;
+.panel-notes p {
+  margin: 0;
 }
 
 .config-path {
-  color: var(--color-text-muted);
-  font-size: 11px;
-  word-break: break-all;
-}
-
-.stats {
-  display: grid;
-  grid-template-columns: auto 1fr;
-  gap: 4px 8px;
-  margin: 0 0 var(--space-3);
-}
-
-.stats dt {
-  color: var(--color-text-muted);
-}
-
-.stats dd {
-  margin: 0;
-  text-align: right;
-  font-family: var(--font-mono);
-}
-
-.connection-list {
-  list-style: none;
-  padding: 0;
-  margin: 0;
-  display: grid;
-  gap: var(--space-1);
-}
-
-.connection-list li {
-  display: flex;
-  justify-content: space-between;
-  gap: var(--space-2);
-  font-family: var(--font-mono);
-  font-size: 12px;
-}
-
-.status-bar {
-  display: flex;
-  gap: var(--space-4);
-  padding: 4px var(--space-3);
-  border-top: 1px solid var(--color-border);
-  background: var(--color-panel);
+  overflow: hidden;
   color: var(--color-text-muted);
   font-family: var(--font-mono);
-  font-size: 12px;
+  font-size: 10px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-.state[data-state="open"] {
-  color: var(--color-success);
-}
+@media (max-width: 1180px) {
+  .workspace {
+    grid-template-columns: 248px minmax(0, 1fr) 264px;
+  }
 
-.state[data-state="opening"] {
-  color: var(--color-warning);
-}
-
-.state[data-state="error"] {
-  color: var(--color-danger);
+  .workspace.right-collapsed {
+    grid-template-columns: 248px minmax(0, 1fr);
+  }
 }
 </style>

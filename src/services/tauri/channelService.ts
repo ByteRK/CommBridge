@@ -52,6 +52,13 @@ export async function clearBuffer(role: ChannelRole = 'primary'): Promise<void> 
   await invoke('clear_buffer', { role });
 }
 
+export async function disconnectConnection(
+  role: ChannelRole,
+  connectionId: number,
+): Promise<void> {
+  await invoke('disconnect_connection', { role, connectionId });
+}
+
 export async function listSerialPorts(): Promise<SerialPortInfo[]> {
   return invoke<SerialPortInfo[]>('list_serial_ports');
 }

@@ -88,6 +88,7 @@ pub fn run() -> tauri::Result<()> {
             commands::channel::send_data,
             commands::channel::set_display_format,
             commands::channel::clear_buffer,
+            commands::channel::disconnect_connection,
             commands::channel::get_stats,
             commands::serial::list_serial_ports,
             commands::config::load_config,

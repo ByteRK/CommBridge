@@ -21,7 +21,9 @@ use crate::ipc::data_frame::{self, DataFrame, FrameKind};
 use crate::transport::{
     build_transport, EventSink, SendTarget, TaggedEvent, TransportConfig, TransportEvent,
 };
-use crate::types::{now_ms, ChannelRole, ChannelState, Direction, DisplayFormat, LineEnding};
+use crate::types::{
+    now_ms, ChannelRole, ChannelState, ConnectionId, Direction, DisplayFormat, LineEnding,
+};
 
 pub type DataChannel = Channel<InvokeResponseBody>;
 
@@ -32,6 +34,8 @@ pub struct SendDataRequest {
     pub content: String,
     pub format: DisplayFormat,
     pub line_ending: LineEnding,
+    #[serde(default)]
+    pub target: SendTarget,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -92,6 +96,11 @@ pub enum ManagerCommand {
     },
     ClearBuffer {
         role: ChannelRole,
+        reply: oneshot::Sender<Result<(), AppError>>,
+    },
+    Disconnect {
+        role: ChannelRole,
+        connection_id: ConnectionId,
         reply: oneshot::Sender<Result<(), AppError>>,
     },
     GetStats {
@@ -187,6 +196,25 @@ impl ManagerHandle {
             .await
             .map_err(|_| AppError::internal("统计无响应"))?
     }
+
+    pub async fn disconnect(
+        &self,
+        role: ChannelRole,
+        connection_id: ConnectionId,
+    ) -> Result<(), AppError> {
+        let (reply, receiver) = oneshot::channel();
+        self.tx
+            .send(ManagerCommand::Disconnect {
+                role,
+                connection_id,
+                reply,
+            })
+            .await
+            .map_err(|_| AppError::internal("通道管理器已停止"))?;
+        receiver
+            .await
+            .map_err(|_| AppError::internal("断开连接无响应"))?
+    }
 }
 
 pub struct ChannelManager {
@@ -272,6 +300,14 @@ impl ChannelManager {
                 let result = self.current_stats();
                 let _ = reply.send(result);
             }
+            ManagerCommand::Disconnect {
+                role,
+                connection_id,
+                reply,
+            } => {
+                let result = self.disconnect_connection(role, connection_id).await;
+                let _ = reply.send(result);
+            }
         }
     }
 
@@ -323,16 +359,56 @@ impl ChannelManager {
                 "转发通道尚未实现",
             ));
         }
-        let session = self
-            .primary
-            .as_mut()
-            .ok_or_else(|| AppError::new(ErrorCode::ChannelNotOpen, "当前通道未打开"))?;
         let payload = format::encode_send(request.format, &request.content, request.line_ending)?;
-        let bytes_written = session
-            .send(SendTarget::Active, payload)
-            .await
-            .map_err(AppError::from)?;
+        let (bytes_written, display_seq, display, role, connection_id) = {
+            let session = self
+                .primary
+                .as_mut()
+                .ok_or_else(|| AppError::new(ErrorCode::ChannelNotOpen, "当前通道未打开"))?;
+            let start_offset = session.tx_start_offset();
+            let display = session.format_bytes_at(&payload, start_offset);
+            let display_seq = session.take_display_seq();
+            let bytes_written = session
+                .send(request.target, payload)
+                .await
+                .map_err(AppError::from)?;
+            session.record_connection_tx(request.target, bytes_written);
+            let connection_id = match request.target {
+                SendTarget::Connection(id) => id,
+                _ => 0,
+            };
+            (bytes_written, display_seq, display, session.role, connection_id)
+        };
+        self.send_frame(DataFrame {
+            kind: FrameKind::Entry,
+            role,
+            direction: Direction::Tx,
+            seq: display_seq,
+            received_at_ms: now_ms(),
+            connection_id,
+            payload: display.into_bytes(),
+        });
         Ok(SendResult { bytes_written })
+    }
+
+    async fn disconnect_connection(
+        &mut self,
+        role: ChannelRole,
+        connection_id: ConnectionId,
+    ) -> Result<(), AppError> {
+        if role != ChannelRole::Primary {
+            return Err(AppError::new(
+                ErrorCode::UnsupportedTransport,
+                "转发通道尚未实现",
+            ));
+        }
+        let Some(session) = self.primary.as_mut() else {
+            return Err(AppError::new(ErrorCode::ChannelNotOpen, "当前通道未打开"));
+        };
+        session
+            .disconnect(connection_id)
+            .await
+            .map_err(AppError::from)
     }
 
     fn set_format(
@@ -418,6 +494,9 @@ impl ChannelManager {
                 received_at_ms,
             } => {
                 if direction == Direction::Rx {
+                    if let Some(session) = self.primary.as_mut() {
+                        session.record_connection_rx(connection_id, bytes.len());
+                    }
                     self.handle_rx(connection_id, bytes, received_at_ms);
                 }
             }
@@ -557,6 +636,9 @@ impl ChannelManager {
             stats: session.stats_snapshot(),
         };
         let _ = self.app.emit("stats_updated", payload);
+        if !session.connections.is_empty() {
+            self.emit_connections();
+        }
     }
 
     fn emit_state(&self, role: ChannelRole, state: ChannelState, error: Option<String>) {
@@ -589,5 +671,46 @@ impl ChannelManager {
                 message,
             },
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::SendDataRequest;
+    use crate::transport::SendTarget;
+    use crate::types::{ChannelRole, DisplayFormat, LineEnding};
+
+    #[test]
+    fn send_target_wire_format_matches_frontend() {
+        assert_eq!(
+            serde_json::to_string(&SendTarget::Active).unwrap_or_default(),
+            "\"active\""
+        );
+        assert_eq!(
+            serde_json::to_string(&SendTarget::Broadcast).unwrap_or_default(),
+            "\"broadcast\""
+        );
+        assert_eq!(
+            serde_json::to_string(&SendTarget::Connection(7)).unwrap_or_default(),
+            "{\"connection\":7}"
+        );
+    }
+
+    #[test]
+    fn send_request_deserializes_target_and_defaults_to_active() {
+        let request: SendDataRequest = serde_json::from_str(
+            r#"{"role":"primary","content":"41","format":"hex","lineEnding":"none","target":{"connection":7}}"#,
+        )
+        .expect("request with target");
+        assert_eq!(request.role, ChannelRole::Primary);
+        assert_eq!(request.format, DisplayFormat::Hex);
+        assert_eq!(request.line_ending, LineEnding::None);
+        assert_eq!(request.target, SendTarget::Connection(7));
+
+        let legacy: SendDataRequest = serde_json::from_str(
+            r#"{"role":"primary","content":"hi","format":"ascii","lineEnding":"crlf"}"#,
+        )
+        .expect("request without target");
+        assert_eq!(legacy.target, SendTarget::Active);
     }
 }

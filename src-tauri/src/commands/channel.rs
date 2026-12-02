@@ -8,7 +8,7 @@ use crate::channel::manager::{SendDataRequest, SendResult, StatsEvent};
 use crate::channel::session::ChannelSnapshot;
 use crate::error::AppError;
 use crate::transport::TransportConfig;
-use crate::types::{ChannelRole, DisplayFormat};
+use crate::types::{ChannelRole, ConnectionId, DisplayFormat};
 
 #[derive(Debug, Clone, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -61,6 +61,15 @@ pub async fn set_display_format(
 #[tauri::command]
 pub async fn clear_buffer(state: State<'_, AppState>, role: ChannelRole) -> Result<(), AppError> {
     state.manager.clear_buffer(role).await
+}
+
+#[tauri::command]
+pub async fn disconnect_connection(
+    state: State<'_, AppState>,
+    role: ChannelRole,
+    connection_id: ConnectionId,
+) -> Result<(), AppError> {
+    state.manager.disconnect(role, connection_id).await
 }
 
 #[tauri::command]

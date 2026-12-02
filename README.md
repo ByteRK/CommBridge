@@ -1,18 +1,37 @@
 # CommBridge（通联调试台）
 
-多传输通讯调试工具。当前为阶段 1 垂直切片：串口、TCP 客户端、TCP 服务端、统一 Channel、最小 UI、1 秒收发统计。
+多传输通讯调试工具。当前版本 **v0.2.0（阶段 2）**：串口、TCP 客户端/服务端、UDP、UDP 广播、WebSocket 客户端/服务端，统一 Channel、服务端连接管理、1 秒收发统计与最小可用 UI。
 
 架构与决策见 [docs/phase-0-architecture.md](docs/phase-0-architecture.md)。
+
+## 阶段进度
+
+| 阶段 | 内容 | 状态 |
+| --- | --- | --- |
+| 0 | 架构确认 | 已完成 |
+| 1 | 串口 + TCP + 最小 UI | 已完成（v0.1.0） |
+| 2 | UDP / UDP 广播 / WebSocket 客户端与服务端 | 已完成（v0.2.0） |
+| 3 | 串口转发（定向 / 服务端） | 未开始 |
+| 4 | 格式、日志、发送历史、统计完善 | 未开始 |
+| 5 | UI 风格与打包 | 未开始 |
+| 6 | Parser 扩展验证 | 未开始 |
 
 ## 已实现
 
 - 串口：端口枚举、波特率/数据位/停止位/校验/流控、收发、1 秒统计。
 - TCP 客户端：连接、断线重连、收发。
-- TCP 服务端：监听、只允许一个活跃客户端、向当前客户端发送。
+- TCP 服务端：监听、只允许一个活跃客户端、连接列表、单发/群发/断开。
+- UDP：本地端口绑定、远端目标可配置、收发。
+- UDP 广播：本地端口绑定、广播地址/端口可配置、收发。
+- WebSocket 客户端：ws:// 与 wss://、子协议、Ping/Pong 心跳、断线重连。
+- WebSocket 服务端：监听、只允许一个活跃客户端、子协议协商、连接列表、单发/群发/断开。
+- 统一 `Transport` trait 与单任务 Manager actor；trait 内置 `disconnect`，服务端传输实现单连接约束。
+- 连接管理：设备标识、状态、收/发字节，指定连接发送、向所有连接发送、断开指定连接；连接字节统计随 1 Hz 状态事件刷新。
+- 发送回显：发送成功后以 TX 帧进入接收窗口并参与日志与统计。
 - 接收缓冲：按段存储、4 MiB 默认上限、整段丢弃最旧、超限提示。
-- 配置持久化：exe 同级 `commbridge.config.json`，保存上次通道、格式、偏移与主题；启动只恢复配置，不自动连接。
+- 配置持久化：exe 同级 `commbridge.config.json`，保存上次通道（7 种配置）、格式、偏移与主题；启动只恢复配置，不自动连接。
 - 显示：ASCII / UTF-8 / HEX，经典 HEX dump，偏移开关默认关闭；发送 HEX 行内校验。
-- 前端：Vue 3 + TypeScript，三栏最小布局，高频数据走二进制 Channel，不进入深层响应式状态。
+- 前端：Vue 3 + TypeScript，三栏布局，高频数据走二进制 Channel，不进入深层响应式状态。
 
 ## 开发环境
 
@@ -41,11 +60,15 @@ cargo test --manifest-path src-tauri/Cargo.toml
 npm run build
 ```
 
+Rust 测试覆盖：TCP 服务端/客户端回环、第二连接拒绝、指定连接发送与断开；UDP 点对点回环；UDP 广播发送；WebSocket 服务端/客户端回环、第二客户端拒绝与断开；格式编解码、HEX 校验、接收缓冲丢弃、1 秒滑动统计、IPC 帧编解码、配置持久化。
+
 串口硬件回环测试（需要 COM4/COM5 交叉连接）：
 
 ```powershell
 cargo test --manifest-path src-tauri/Cargo.toml serial_loopback_between_com4_and_com5 -- --ignored
 ```
+
+WebSocket 集成测试使用本机端口 39221–39222，TCP 使用 39123–39124，UDP 使用 39201–39212；如端口被占用请先释放。这些端口只用于 `cargo test`，应用运行时不占用固定端口。
 
 ## WebView2 数据目录
 
@@ -62,14 +85,14 @@ cargo test --manifest-path src-tauri/Cargo.toml serial_loopback_between_com4_and
 
 ## 尚未实现
 
-- 固定发送历史持久化、日志（阶段 4）。
-- UDP、UDP 广播、WebSocket 客户端/服务端（阶段 2）。
-- 串口转发（阶段 3）；串口↔串口硬件测试暂时不做。
-- 日志、发送历史、完整 Parser/Formatter 管线（阶段 4）。
-- 三栏拖拽、虚拟滚动、浅色主题完善与打包（阶段 5）。
+- 串口转发两种模式（阶段 3）。
+- 日志自动保存、时间戳开关与自定义格式、实例隔离（阶段 4）。
+- 固定发送历史持久化与接收缓冲上限配置（阶段 4）。
+- 三栏拖拽、虚拟滚动、浅色主题完善与打包配置（阶段 5）。
+- Parser/Formatter 可插拔管道与示例解析器（阶段 6）；当前为直通格式化。
 
 ## 目录
 
-- `src/`：Vue 前端。
-- `src-tauri/`：Rust 后端。
+- `src/`：Vue 前端；`src/components/` 为面板组件，`src/services/tauri/` 集中 IPC 封装。
+- `src-tauri/`：Rust 后端；`transport/` 为各传输实现，`channel/` 为 Manager 与缓冲统计。
 - `docs/`：架构与决策。

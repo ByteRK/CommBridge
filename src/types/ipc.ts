@@ -33,7 +33,58 @@ export interface TcpServerConfig {
   listenPort: number;
 }
 
-export type TransportConfig = SerialConfig | TcpClientConfig | TcpServerConfig;
+export interface UdpConfig {
+  kind: 'udp';
+  bindAddress: string;
+  bindPort: number;
+  remoteHost: string;
+  remotePort: number;
+}
+
+export interface UdpBroadcastConfig {
+  kind: 'udpBroadcast';
+  bindAddress: string;
+  bindPort: number;
+  broadcastAddress: string;
+  broadcastPort: number;
+}
+
+export interface WsClientConfig {
+  kind: 'wsClient';
+  url: string;
+  subprotocol: string | null;
+  pingIntervalMs: number;
+  pongTimeoutMs: number;
+  reconnect: ReconnectConfig;
+}
+
+export interface WsServerConfig {
+  kind: 'wsServer';
+  bindAddress: string;
+  listenPort: number;
+  subprotocol: string | null;
+}
+
+export type TransportKind =
+  | 'serial'
+  | 'tcpClient'
+  | 'tcpServer'
+  | 'udp'
+  | 'udpBroadcast'
+  | 'wsClient'
+  | 'wsServer';
+
+export type TransportConfig =
+  | SerialConfig
+  | TcpClientConfig
+  | TcpServerConfig
+  | UdpConfig
+  | UdpBroadcastConfig
+  | WsClientConfig
+  | WsServerConfig;
+
+/** Rust `SendTarget`：`"active"` | `{ connection: id }` | `"broadcast"`。 */
+export type SendTarget = 'active' | { connection: number } | 'broadcast';
 
 export interface SerialPortInfo {
   portName: string;
@@ -74,6 +125,7 @@ export interface SendDataRequest {
   content: string;
   format: DisplayFormat;
   lineEnding: LineEnding;
+  target: SendTarget;
 }
 
 export interface SendResult {
