@@ -223,10 +223,16 @@ export interface HistoryView {
   error: string | null;
 }
 
+export interface ParserInfo {
+  name: string;
+  label: string;
+}
+
 export interface AppConfig {
   schemaVersion: number;
   lastChannel: TransportConfig | null;
   lastForward: ForwardConfig | null;
+  parser: string;
   log: LogConfig;
   ui: UiConfig;
 }

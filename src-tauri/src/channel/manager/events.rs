@@ -82,32 +82,41 @@ impl ChannelManager {
         } else {
             None
         };
-        let display_seq = self.next_display_seq();
-        let mut frame = None;
-        let mut display_text = None;
+        let base_seq = self.next_display_seq();
+        let mut parsed_frames = Vec::new();
+        let mut chunk_start_offset = 0_u64;
         let mut drop_notice = None;
         if let Some(session) = self.session_mut(role) {
             session.record_connection_rx(connection_id, bytes.len());
-            let chunk = session.make_rx_chunk(display_seq, bytes, received_at_ms, connection_id);
-            let text = session.format_chunk(&chunk);
+            let chunk = session.make_rx_chunk(base_seq, bytes, received_at_ms, connection_id);
+            chunk_start_offset = chunk.start_offset;
             session.record_rx(chunk.payload.len());
+            parsed_frames = session.feed_parser(&chunk);
             drop_notice = session.push_chunk(chunk);
-            display_text = Some(text.clone());
-            frame = Some(DataFrame {
+        }
+        let mut first_frame = true;
+        for frame in parsed_frames {
+            let seq = if first_frame {
+                first_frame = false;
+                base_seq
+            } else {
+                self.next_display_seq()
+            };
+            let Some(text) = self.session(role).map(|session| {
+                session.format_frame(&frame, chunk_start_offset)
+            }) else {
+                break;
+            };
+            self.log_entry(Direction::Rx, role, connection_id, received_at_ms, &text);
+            self.send_frame(DataFrame {
                 kind: FrameKind::Entry,
                 role,
                 direction: Direction::Rx,
-                seq: display_seq,
+                seq,
                 received_at_ms,
                 connection_id,
                 payload: text.into_bytes(),
             });
-        }
-        if let Some(text) = display_text {
-            self.log_entry(Direction::Rx, role, connection_id, received_at_ms, &text);
-        }
-        if let Some(frame) = frame {
-            self.send_frame(frame);
         }
         if let Some(notice) = drop_notice {
             self.handle_drop(role, notice);
@@ -171,24 +180,59 @@ impl ChannelManager {
         );
     }
 
+    /// Clears the UI and re-runs the active parser over all retained raw chunks,
+    /// also refreshing each chunk's display sequence so later drop notices stay
+    /// consistent.
     pub(super) fn replay_all(&mut self) {
+        self.send_reset();
         let mut frames = Vec::new();
         for role in [ChannelRole::Primary, ChannelRole::Forward] {
-            if let Some(session) = self.session(role) {
-                for chunk in session.ring.iter() {
+            let Some(chunks) = self.session_mut(role).map(|session| {
+                session.reset_parser();
+                session.ring.take_chunks()
+            }) else {
+                continue;
+            };
+            for mut chunk in chunks {
+                let base_seq = self.next_display_seq();
+                chunk.display_seq = base_seq;
+                let chunk_start_offset = chunk.start_offset;
+                let received_at_ms = chunk.received_at_ms;
+                let connection_id = chunk.connection_id;
+                let direction = chunk.direction;
+                let mut parsed = Vec::new();
+                if let Some(session) = self.session_mut(role) {
+                    parsed = session.feed_parser(&chunk);
+                }
+                if let Some(session) = self.session_mut(role) {
+                    let _ = session.push_chunk(chunk);
+                }
+                let mut first_frame = true;
+                for frame in parsed {
+                    let seq = if first_frame {
+                        first_frame = false;
+                        base_seq
+                    } else {
+                        self.next_display_seq()
+                    };
+                    let Some(text) = self
+                        .session(role)
+                        .map(|session| session.format_frame(&frame, chunk_start_offset))
+                    else {
+                        break;
+                    };
                     frames.push(DataFrame {
                         kind: FrameKind::Entry,
                         role,
-                        direction: chunk.direction,
-                        seq: chunk.display_seq,
-                        received_at_ms: chunk.received_at_ms,
-                        connection_id: chunk.connection_id,
-                        payload: session.format_chunk(chunk).into_bytes(),
+                        direction,
+                        seq,
+                        received_at_ms,
+                        connection_id,
+                        payload: text.into_bytes(),
                     });
                 }
             }
         }
-        self.send_reset();
         for frame in frames {
             self.send_frame(frame);
         }

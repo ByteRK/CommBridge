@@ -15,6 +15,7 @@ import type {
   HistoryView,
   LogOptions,
   LogState,
+  ParserInfo,
   SendDataRequest,
   SendResult,
   SerialPortInfo,
@@ -108,6 +109,14 @@ export async function deleteHistory(id: number): Promise<HistoryView> {
 
 export async function clearHistory(includePinned: boolean): Promise<HistoryView> {
   return invoke<HistoryView>('clear_history', { includePinned });
+}
+
+export async function listParsers(): Promise<ParserInfo[]> {
+  return invoke<ParserInfo[]>('list_parsers');
+}
+
+export async function setParser(name: string): Promise<void> {
+  await invoke('set_parser', { name });
 }
 
 export async function loadConfig(): Promise<ConfigView> {

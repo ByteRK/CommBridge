@@ -93,8 +93,10 @@ impl ChunkRing {
         self.max_bytes
     }
 
-    pub fn iter(&self) -> impl Iterator<Item = &BufferedChunk> {
-        self.chunks.iter()
+    /// Moves all chunks out (used by replay when re-running the parser).
+    pub fn take_chunks(&mut self) -> Vec<BufferedChunk> {
+        self.total_bytes = 0;
+        self.chunks.drain(..).collect()
     }
 }
 

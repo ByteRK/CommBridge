@@ -10,6 +10,7 @@ mod format;
 mod history;
 mod ipc;
 mod logging;
+mod parser;
 mod transport;
 mod types;
 
@@ -111,6 +112,8 @@ pub fn run() -> tauri::Result<()> {
             commands::history::set_history_pinned,
             commands::history::delete_history,
             commands::history::clear_history,
+            commands::parser::list_parsers,
+            commands::parser::set_parser,
         ])
         .run(tauri::generate_context!())
 }

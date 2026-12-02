@@ -20,6 +20,7 @@ import {
   CONFIG_PERSIST_DEBOUNCE_MS,
   DEFAULT_COLUMN_WIDTHS,
   DEFAULT_FONT_SIZE_PX,
+  DEFAULT_PARSER_NAME,
   FLUSH_INTERVAL_MS,
   FONT_SIZE_MAX_PX,
   FONT_SIZE_MIN_PX,
@@ -48,6 +49,7 @@ import {
   disconnectConnection,
   getStats,
   listHistory,
+  listParsers,
   listSerialPorts,
   loadConfig,
   onAppNotice,
@@ -64,6 +66,7 @@ import {
   setDisplayFormat,
   setHistoryPinned,
   setLogOptions,
+  setParser,
   startLog,
   stopLog,
 } from './services/tauri/channelService';
@@ -78,6 +81,7 @@ import type {
   HistoryView,
   LineEnding,
   LogState,
+  ParserInfo,
   SerialPortInfo,
   SendTarget,
   Theme,
@@ -122,6 +126,13 @@ const draft = reactive(createDefaultDraft());
 const theme = ref<Theme>('dark');
 const format = ref<DisplayFormat>('ascii');
 const showHexOffset = ref(false);
+
+// 接收显示解析器：列表来自后端 registry，选择持久化到 config.parser。
+const parserList = ref<ParserInfo[]>([{ name: DEFAULT_PARSER_NAME, label: '透传' }]);
+const parserName = ref(DEFAULT_PARSER_NAME);
+const parserBusy = ref(false);
+const parserError = ref('');
+
 const lineEnding = ref<LineEnding>('none');
 const channelState = ref<ChannelState>('closed');
 const channelError = ref('');
@@ -201,6 +212,9 @@ const isOpening = computed(() => channelState.value === 'opening');
 const canOpen = computed(() => !isOpen.value && !isOpening.value);
 const supportsConnections = computed(() => supportsConnectionList(transportKind.value));
 const transportLabel = computed(() => TRANSPORT_LABELS[transportKind.value]);
+const parserLabel = computed(
+  () => parserList.value.find((parser) => parser.name === parserName.value)?.label ?? parserName.value,
+);
 
 // 窄窗口：右栏折叠为抽屉；宽窗口恢复用户手动折叠状态。
 const effectiveRightVisible = computed(() =>
@@ -338,6 +352,7 @@ function buildAppConfig(): AppConfig {
     schemaVersion: 1,
     lastChannel: buildConfig(),
     lastForward: buildForwardConfig(),
+    parser: parserName.value,
     log: {
       lastDirectory: logLastDirectory.value,
       isTimestampEnabled: logTimestampEnabled.value,
@@ -387,6 +402,7 @@ function applyConfig(config: AppConfig): void {
   applyTheme(config.ui.theme);
   format.value = config.ui.format;
   showHexOffset.value = config.ui.showHexOffset;
+  parserName.value = resolveParserName(config.parser);
   bufferLimitMiB.value = config.ui.bufferLimitBytes / MIB_BYTES;
   const widths = config.ui.columnWidthsPx;
   columnWidths.value = [clampLeftColumn(widths[0]), clampRightColumn(widths[1])];
@@ -567,6 +583,72 @@ function handleKindChange(kind: TransportKind): void {
 function toggleTheme(): void {
   applyTheme(theme.value === 'dark' ? 'light' : 'dark');
   schedulePersist();
+}
+
+// ---------------------------------------------------------------------------
+// 接收显示解析器（可插拔管道；只影响显示与日志，不影响传输/转发）
+// ---------------------------------------------------------------------------
+
+async function loadParsers(): Promise<void> {
+  try {
+    const parsers = await listParsers();
+    if (parsers.length > 0) {
+      parserList.value = parsers;
+    }
+  } catch (error) {
+    noticeMessage.value = describeError(error);
+  }
+}
+
+function resolveParserName(name: unknown): string {
+  const candidate = typeof name === 'string' ? name.trim() : '';
+  if (candidate !== '' && parserList.value.some((parser) => parser.name === candidate)) {
+    return candidate;
+  }
+  return DEFAULT_PARSER_NAME;
+}
+
+async function applyParserSelection(name: string): Promise<boolean> {
+  if (parserBusy.value) {
+    return false;
+  }
+  if (name === parserName.value) {
+    return true;
+  }
+  parserBusy.value = true;
+  parserError.value = '';
+  try {
+    await setParser(name);
+    parserName.value = name;
+    schedulePersist();
+    return true;
+  } catch (error) {
+    parserError.value = describeError(error);
+    noticeMessage.value = parserError.value;
+    return false;
+  } finally {
+    parserBusy.value = false;
+  }
+}
+
+function handleParserChange(event: Event): void {
+  const select = event.target as HTMLSelectElement;
+  void applyParserSelection(select.value).then((applied) => {
+    // 失败时把下拉框恢复到后端仍生效的解析器，避免显示与状态不一致。
+    if (!applied) {
+      select.value = parserName.value;
+    }
+  });
+}
+
+/** 启动时把配置中的解析器同步给后端；失败仅行内提示，不阻塞启动。 */
+async function syncParserToBackend(): Promise<void> {
+  try {
+    await setParser(parserName.value);
+  } catch (error) {
+    parserError.value = describeError(error);
+    noticeMessage.value = parserError.value;
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -1108,6 +1190,7 @@ onMounted(async () => {
   } catch (error) {
     noticeMessage.value = describeError(error);
   }
+  await loadParsers();
   await refreshPorts();
   try {
     const view = await loadConfig();
@@ -1121,6 +1204,7 @@ onMounted(async () => {
     noticeMessage.value = describeError(error);
   }
   configReady = true;
+  await syncParserToBackend();
   await syncLogOptionsToBackend();
   await syncBufferLimitToBackend();
   await loadHistory();
@@ -1189,6 +1273,25 @@ onUnmounted(() => {
         <input type="checkbox" :checked="showHexOffset" @change="handleOffsetChange" />
         HEX 偏移
       </label>
+      <label
+        class="toolbar-item parser-item"
+        :title="`接收显示解析器：${parserLabel}（只影响显示与日志，不影响传输/转发）`"
+      >
+        解析器
+        <select
+          :value="parserName"
+          :disabled="parserBusy"
+          aria-label="接收显示解析器"
+          @change="handleParserChange"
+        >
+          <option v-for="parser in parserList" :key="parser.name" :value="parser.name">
+            {{ parser.label }}
+          </option>
+        </select>
+      </label>
+      <span v-if="parserError" class="parser-error" :title="parserError" aria-live="polite">
+        解析器错误
+      </span>
       <span class="divider" />
       <label class="toolbar-item">
         字号
@@ -1282,7 +1385,7 @@ onUnmounted(() => {
           <p v-if="noticeMessage" class="notice">{{ noticeMessage }}</p>
           <p v-if="configPath" class="config-path" :title="configPath">配置：{{ configPath }}</p>
           <p v-if="!persistenceEnabled" class="notice">配置目录不可写，本次仅内存保存</p>
-          <p class="hint">阶段 5：三栏拖拽、虚拟滚动、响应式布局已完善。</p>
+          <p class="hint">阶段 6：可插拔 Parser 管道（示例 STX/ETX 帧解析）已接入。</p>
         </div>
       </aside>
 
@@ -1489,6 +1592,17 @@ onUnmounted(() => {
 .toolbar-item select {
   padding: 2px 4px;
   font-size: 12px;
+}
+
+.parser-item select {
+  max-width: 168px;
+}
+
+.parser-error {
+  color: var(--color-danger);
+  font-size: var(--font-size-small);
+  white-space: nowrap;
+  cursor: help;
 }
 
 .state-pill {

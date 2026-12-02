@@ -57,6 +57,10 @@ pub enum ManagerCommand {
         options: LogOptions,
         reply: oneshot::Sender<Result<LogState, AppError>>,
     },
+    SetParser {
+        name: String,
+        reply: oneshot::Sender<Result<(), AppError>>,
+    },
     GetStats {
         reply: oneshot::Sender<Result<StatsEvent, AppError>>,
     },
@@ -226,6 +230,16 @@ impl ManagerHandle {
             ManagerCommand::SetLogOptions { options, reply },
             receiver,
             "设置日志选项无响应",
+        )
+        .await
+    }
+
+    pub async fn set_parser(&self, name: String) -> Result<(), AppError> {
+        let (reply, receiver) = oneshot::channel();
+        self.request(
+            ManagerCommand::SetParser { name, reply },
+            receiver,
+            "切换解析器无响应",
         )
         .await
     }

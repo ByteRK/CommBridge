@@ -18,6 +18,7 @@ pub enum ErrorCode {
     InvalidConfig,
     ConfigNotWritable,
     LogWriteFailed,
+    ParserError,
     UnsupportedOperation,
     ChannelNotOpen,
     SendQueueFull,

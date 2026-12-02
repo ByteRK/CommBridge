@@ -177,6 +177,7 @@ mod tests {
                     listen_port: 9001,
                 },
             }),
+            parser: "frameDelimiterExample".to_string(),
             log: LogConfig {
                 last_directory: Some("D:/Logs".to_string()),
                 is_timestamp_enabled: false,
@@ -214,6 +215,7 @@ mod tests {
         let view = reopened.view();
         assert_eq!(view.config.last_channel, sample_config().last_channel);
         assert_eq!(view.config.last_forward, sample_config().last_forward);
+        assert_eq!(view.config.parser, sample_config().parser);
         assert_eq!(view.config.log, sample_config().log);
         assert_eq!(
             view.config.ui.buffer_limit_bytes,

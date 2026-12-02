@@ -3,6 +3,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::constants::{DEFAULT_BUFFER_LIMIT_BYTES, LOG_DEFAULT_TIMESTAMP_FORMAT};
+use crate::parser::DEFAULT_PARSER;
 use crate::transport::{ForwardConfig, TransportConfig};
 use crate::types::DisplayFormat;
 
@@ -72,6 +73,10 @@ impl Default for LogConfig {
     }
 }
 
+fn default_parser_name() -> String {
+    DEFAULT_PARSER.to_string()
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AppConfig {
@@ -80,6 +85,8 @@ pub struct AppConfig {
     pub last_channel: Option<TransportConfig>,
     #[serde(default)]
     pub last_forward: Option<ForwardConfig>,
+    #[serde(default = "default_parser_name")]
+    pub parser: String,
     #[serde(default)]
     pub log: LogConfig,
     pub ui: UiConfig,
@@ -91,6 +98,7 @@ impl Default for AppConfig {
             schema_version: 1,
             last_channel: None,
             last_forward: None,
+            parser: default_parser_name(),
             log: LogConfig::default(),
             ui: UiConfig::default(),
         }

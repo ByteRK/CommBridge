@@ -26,6 +26,7 @@ use crate::format;
 use crate::history::HistoryStore;
 use crate::ipc::data_frame::{DataFrame, FrameKind};
 use crate::logging::{validate_timestamp_format, LogHandle, LogOptions, LogState};
+use crate::parser::{self, Parser};
 use crate::transport::config::TransportKind;
 use crate::transport::{
     build_transport, EventSink, ForwardConfig, SendTarget, TaggedEvent, TransportConfig,
@@ -45,6 +46,7 @@ pub struct ChannelManager {
     data_channel: Option<DataChannel>,
     buffer_limit: usize,
     display_seq: u64,
+    parser_name: String,
     log: Option<LogHandle>,
     log_state: LogState,
     log_options: LogOptions,
@@ -67,6 +69,7 @@ impl ChannelManager {
             buffer_limit: DEFAULT_BUFFER_LIMIT_BYTES
                 .clamp(MIN_BUFFER_LIMIT_BYTES, MAX_BUFFER_LIMIT_BYTES),
             display_seq: 1,
+            parser_name: parser::DEFAULT_PARSER.to_string(),
             log: None,
             log_state: LogState::inactive(),
             log_options: LogOptions::default(),
@@ -164,6 +167,10 @@ impl ChannelManager {
                 let result = self.set_log_options(options);
                 let _ = reply.send(result);
             }
+            ManagerCommand::SetParser { name, reply } => {
+                let result = self.set_parser(name);
+                let _ = reply.send(result);
+            }
         }
     }
 
@@ -180,7 +187,13 @@ impl ChannelManager {
         }
         let kind = config.kind();
         let transport = build_transport(kind)?;
-        let mut session = Session::new(ChannelRole::Primary, kind, transport, self.buffer_limit);
+        let mut session = Session::new(
+            ChannelRole::Primary,
+            kind,
+            transport,
+            self.buffer_limit,
+            self.build_parser(),
+        );
         let sink = EventSink::new(ChannelRole::Primary, self.event_tx.clone());
         if let Err(error) = session.open(config, sink).await {
             self.emit_state(
@@ -207,8 +220,13 @@ impl ChannelManager {
         let transport_config = config.to_transport_config();
         let kind = transport_config.kind();
         let transport = build_transport(kind)?;
-        let mut session =
-            Session::new(ChannelRole::Forward, kind, transport, self.buffer_limit);
+        let mut session = Session::new(
+            ChannelRole::Forward,
+            kind,
+            transport,
+            self.buffer_limit,
+            self.build_parser(),
+        );
         if let Some(primary) = self.primary.as_ref() {
             session.format = primary.format;
             session.show_hex_offset = primary.show_hex_offset;
@@ -399,8 +417,26 @@ impl ChannelManager {
         seq
     }
 
-    fn set_buffer_limit(&mut self, limit_bytes: usize) -> Result<(), AppError> {
-        let clamped = limit_bytes.clamp(MIN_BUFFER_LIMIT_BYTES, MAX_BUFFER_LIMIT_BYTES);
+    fn build_parser(&self) -> Box<dyn Parser> {
+        parser::build_parser(&self.parser_name).unwrap_or_else(|_| parser::default_parser())
+    }
+
+    /// Swaps the display parser for both channels and re-runs it over retained
+    /// raw data so the receive window stays consistent.
+    fn set_parser(&mut self, name: String) -> Result<(), AppError> {
+        parser::build_parser(&name)?;
+        self.parser_name = name;
+        for role in [ChannelRole::Primary, ChannelRole::Forward] {
+            let parser = parser::build_parser(&self.parser_name)?;
+            if let Some(session) = self.session_mut(role) {
+                session.set_parser(parser);
+            }
+        }
+        self.replay_all();
+        Ok(())
+    }
+
+    fn set_buffer_limit(&mut self, limit_bytes: usize) -> Result<(), AppError> {        let clamped = limit_bytes.clamp(MIN_BUFFER_LIMIT_BYTES, MAX_BUFFER_LIMIT_BYTES);
         self.buffer_limit = clamped;
         let mut notices = Vec::new();
         for role in [ChannelRole::Primary, ChannelRole::Forward] {
