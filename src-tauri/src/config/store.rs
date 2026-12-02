@@ -7,11 +7,11 @@ use std::sync::Mutex;
 use fs2::FileExt;
 
 use crate::config::model::{AppConfig, ConfigView};
+use crate::config::probe_writable;
 use crate::error::{AppError, ErrorCode};
 
 const CONFIG_FILE_NAME: &str = "commbridge.config.json";
 const LOCK_FILE_NAME: &str = ".commbridge.lock";
-const WRITE_PROBE_NAME: &str = ".commbridge.write-probe";
 const INVALID_BACKUP_NAME: &str = "commbridge.config.invalid.json";
 
 struct ConfigState {
@@ -118,20 +118,6 @@ impl ConfigStore {
     }
 }
 
-fn probe_writable(directory: &Path) -> bool {
-    if fs::create_dir_all(directory).is_err() {
-        return false;
-    }
-    let probe = directory.join(WRITE_PROBE_NAME);
-    match fs::write(&probe, b"ok") {
-        Ok(()) => {
-            let _ = fs::remove_file(&probe);
-            true
-        }
-        Err(_) => false,
-    }
-}
-
 fn try_lock(lock_path: &Path) -> std::io::Result<File> {
     let file = OpenOptions::new()
         .read(true)
@@ -168,7 +154,7 @@ mod tests {
     use tempfile::TempDir;
 
     use super::ConfigStore;
-    use crate::config::model::{AppConfig, Theme, UiConfig};
+    use crate::config::model::{AppConfig, LogConfig, Theme, UiConfig};
     use crate::transport::config::{
         ForwardConfig, SerialConfig, StopBits, TcpServerConfig, TransportConfig,
     };
@@ -191,10 +177,16 @@ mod tests {
                     listen_port: 9001,
                 },
             }),
+            log: LogConfig {
+                last_directory: Some("D:/Logs".to_string()),
+                is_timestamp_enabled: false,
+                timestamp_format: "%Y-%m-%d %H:%M:%S".to_string(),
+            },
             ui: UiConfig {
                 theme: Theme::Light,
                 format: DisplayFormat::Hex,
                 show_hex_offset: true,
+                buffer_limit_bytes: 1024 * 1024,
             },
         }
     }
@@ -220,6 +212,11 @@ mod tests {
         let view = reopened.view();
         assert_eq!(view.config.last_channel, sample_config().last_channel);
         assert_eq!(view.config.last_forward, sample_config().last_forward);
+        assert_eq!(view.config.log, sample_config().log);
+        assert_eq!(
+            view.config.ui.buffer_limit_bytes,
+            sample_config().ui.buffer_limit_bytes
+        );
         assert_eq!(view.config.ui.theme, Theme::Light);
     }
 

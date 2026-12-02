@@ -7,7 +7,9 @@ mod config;
 mod constants;
 mod error;
 mod format;
+mod history;
 mod ipc;
+mod logging;
 mod transport;
 mod types;
 
@@ -19,6 +21,7 @@ use tauri::Manager;
 use app::AppState;
 use channel::manager::ChannelManager;
 use config::ConfigStore;
+use history::HistoryStore;
 
 /// WebView2 fails to create a brand new profile under `%LOCALAPPDATA%` on some
 /// Windows hosts (security software / profile ACLs). The exe-adjacent profile
@@ -55,15 +58,21 @@ pub fn run() -> tauri::Result<()> {
     let _ = tracing_subscriber::fmt().with_env_filter(filter).try_init();
 
     tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             tracing::info!("CommBridge setup: start");
             let exe = std::env::current_exe()?;
             let exe_dir = exe.parent().ok_or_else(|| {
                 std::io::Error::new(std::io::ErrorKind::NotFound, "可执行文件没有父目录")
             })?;
-            let manager = ChannelManager::spawn(app.handle().clone());
             let config = Arc::new(ConfigStore::new(exe_dir));
-            app.manage(AppState { manager, config });
+            let history = Arc::new(HistoryStore::new(exe_dir));
+            let manager = ChannelManager::spawn(app.handle().clone(), history.clone());
+            app.manage(AppState {
+                manager,
+                config,
+                history,
+            });
 
             let profile = resolve_webview_profile(app, exe_dir)?;
             tracing::info!(path = %profile.display(), "using WebView2 profile");
@@ -90,9 +99,18 @@ pub fn run() -> tauri::Result<()> {
             commands::channel::clear_buffer,
             commands::channel::disconnect_connection,
             commands::channel::get_stats,
+            commands::channel::set_buffer_limit,
             commands::serial::list_serial_ports,
             commands::config::load_config,
             commands::config::save_config,
+            commands::log::start_log,
+            commands::log::stop_log,
+            commands::log::set_log_options,
+            commands::log::pick_log_directory,
+            commands::history::list_history,
+            commands::history::set_history_pinned,
+            commands::history::delete_history,
+            commands::history::clear_history,
         ])
         .run(tauri::generate_context!())
 }

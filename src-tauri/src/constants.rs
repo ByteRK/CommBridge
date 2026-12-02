@@ -25,3 +25,10 @@ pub const TCP_CONNECT_TIMEOUT_MS: u64 = 5000;
 pub const WS_CONNECT_TIMEOUT_MS: u64 = 8000;
 pub const WS_DEFAULT_PING_INTERVAL_MS: u64 = 15000;
 pub const WS_DEFAULT_PONG_TIMEOUT_MS: u64 = 10000;
+
+pub const LOG_DEFAULT_TIMESTAMP_FORMAT: &str = "%H:%M:%S%.3f";
+pub const LOG_QUEUE_LINES: usize = 4096;
+pub const LOG_INSTANCE_PREFIX: &str = "instance-";
+pub const LOG_FILE_PREFIX: &str = "traffic-";
+
+pub const HISTORY_FILE_NAME: &str = "commbridge.history.jsonl";

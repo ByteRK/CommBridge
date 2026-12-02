@@ -44,10 +44,19 @@ impl ChunkRing {
     }
 
     pub fn push(&mut self, chunk: BufferedChunk) -> Option<DropNotice> {
-        let incoming = chunk.payload.len();
-        self.total_bytes = self.total_bytes.saturating_add(incoming);
+        self.total_bytes = self.total_bytes.saturating_add(chunk.payload.len());
         self.chunks.push_back(chunk);
+        self.trim()
+    }
 
+    /// Applies a new byte cap, dropping the oldest whole chunks when the
+    /// existing data no longer fits.
+    pub fn set_max_bytes(&mut self, max_bytes: usize) -> Option<DropNotice> {
+        self.max_bytes = max_bytes;
+        self.trim()
+    }
+
+    fn trim(&mut self) -> Option<DropNotice> {
         let mut dropped_chunks = 0_u64;
         let mut dropped_bytes = 0_u64;
         while self.total_bytes > self.max_bytes && self.chunks.len() > 1 {
@@ -124,5 +133,17 @@ mod tests {
         ring.push(chunk(1, 4));
         ring.clear();
         assert_eq!(ring.total_bytes(), 0);
+    }
+
+    #[test]
+    fn lowering_limit_drops_oldest() {
+        let mut ring = ChunkRing::new(100);
+        ring.push(chunk(1, 8));
+        ring.push(chunk(2, 8));
+        ring.push(chunk(3, 8));
+        let notice = ring.set_max_bytes(10).expect("limit change drops");
+        assert_eq!(notice.oldest_display_seq, 3);
+        assert_eq!(ring.total_bytes(), 8);
+        assert_eq!(ring.max_bytes(), 10);
     }
 }

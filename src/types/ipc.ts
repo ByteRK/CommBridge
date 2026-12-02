@@ -183,12 +183,47 @@ export interface UiConfig {
   theme: Theme;
   format: DisplayFormat;
   showHexOffset: boolean;
+  bufferLimitBytes: number;
+}
+
+export interface LogConfig {
+  lastDirectory: string | null;
+  isTimestampEnabled: boolean;
+  timestampFormat: string;
+}
+
+export interface LogOptions {
+  isTimestampEnabled: boolean;
+  timestampFormat: string;
+}
+
+export interface LogState {
+  isActive: boolean;
+  directory: string | null;
+  error: string | null;
+}
+
+export interface HistoryEntry {
+  id: number;
+  content: string;
+  format: DisplayFormat;
+  targetLabel: string;
+  sentAtMs: number;
+  isPinned: boolean;
+  bytesWritten: number;
+}
+
+export interface HistoryView {
+  entries: HistoryEntry[];
+  isPersistenceEnabled: boolean;
+  error: string | null;
 }
 
 export interface AppConfig {
   schemaVersion: number;
   lastChannel: TransportConfig | null;
   lastForward: ForwardConfig | null;
+  log: LogConfig;
   ui: UiConfig;
 }
 

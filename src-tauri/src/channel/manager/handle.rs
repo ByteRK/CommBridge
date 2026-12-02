@@ -7,6 +7,7 @@ use crate::channel::manager::types::{
 };
 use crate::channel::session::ChannelSnapshot;
 use crate::error::AppError;
+use crate::logging::{LogOptions, LogState};
 use crate::transport::ForwardConfig;
 use crate::transport::TransportConfig;
 use crate::types::{ChannelRole, ConnectionId, DisplayFormat};
@@ -40,6 +41,21 @@ pub enum ManagerCommand {
         role: ChannelRole,
         connection_id: ConnectionId,
         reply: oneshot::Sender<Result<(), AppError>>,
+    },
+    SetBufferLimit {
+        limit_bytes: usize,
+        reply: oneshot::Sender<Result<(), AppError>>,
+    },
+    StartLog {
+        directory: String,
+        reply: oneshot::Sender<Result<LogState, AppError>>,
+    },
+    StopLog {
+        reply: oneshot::Sender<Result<LogState, AppError>>,
+    },
+    SetLogOptions {
+        options: LogOptions,
+        reply: oneshot::Sender<Result<LogState, AppError>>,
     },
     GetStats {
         reply: oneshot::Sender<Result<StatsEvent, AppError>>,
@@ -170,6 +186,46 @@ impl ManagerHandle {
             ManagerCommand::GetStats { reply },
             receiver,
             "统计无响应",
+        )
+        .await
+    }
+
+    pub async fn set_buffer_limit(&self, limit_bytes: usize) -> Result<(), AppError> {
+        let (reply, receiver) = oneshot::channel();
+        self.request(
+            ManagerCommand::SetBufferLimit { limit_bytes, reply },
+            receiver,
+            "设置缓冲上限无响应",
+        )
+        .await
+    }
+
+    pub async fn start_log(&self, directory: String) -> Result<LogState, AppError> {
+        let (reply, receiver) = oneshot::channel();
+        self.request(
+            ManagerCommand::StartLog { directory, reply },
+            receiver,
+            "启动日志无响应",
+        )
+        .await
+    }
+
+    pub async fn stop_log(&self) -> Result<LogState, AppError> {
+        let (reply, receiver) = oneshot::channel();
+        self.request(
+            ManagerCommand::StopLog { reply },
+            receiver,
+            "停止日志无响应",
+        )
+        .await
+    }
+
+    pub async fn set_log_options(&self, options: LogOptions) -> Result<LogState, AppError> {
+        let (reply, receiver) = oneshot::channel();
+        self.request(
+            ManagerCommand::SetLogOptions { options, reply },
+            receiver,
+            "设置日志选项无响应",
         )
         .await
     }

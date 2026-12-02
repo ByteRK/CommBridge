@@ -9,9 +9,11 @@ mod types;
 pub use handle::{ManagerCommand, ManagerHandle};
 pub use types::{DataChannel, SendDataRequest, SendResult, StatsEvent};
 
+use std::path::Path;
+use std::sync::Arc;
 use std::time::Duration;
 
-use tauri::AppHandle;
+use tauri::{AppHandle, Emitter};
 use tokio::sync::mpsc;
 
 use crate::channel::session::{ChannelSnapshot, ChannelStats, Session};
@@ -21,14 +23,20 @@ use crate::constants::{
 };
 use crate::error::{AppError, ErrorCode};
 use crate::format;
+use crate::history::HistoryStore;
 use crate::ipc::data_frame::{DataFrame, FrameKind};
+use crate::logging::{validate_timestamp_format, LogHandle, LogOptions, LogState};
+use crate::transport::config::TransportKind;
 use crate::transport::{
     build_transport, EventSink, ForwardConfig, SendTarget, TaggedEvent, TransportConfig,
 };
-use crate::types::{now_ms, ChannelRole, ChannelState, ConnectionId, DisplayFormat};
+use crate::types::{
+    now_ms, ChannelRole, ChannelState, ConnectionId, Direction, DisplayFormat,
+};
 
 pub struct ChannelManager {
     app: AppHandle,
+    history: Arc<HistoryStore>,
     command_rx: mpsc::Receiver<ManagerCommand>,
     event_rx: mpsc::Receiver<TaggedEvent>,
     event_tx: mpsc::Sender<TaggedEvent>,
@@ -37,14 +45,19 @@ pub struct ChannelManager {
     data_channel: Option<DataChannel>,
     buffer_limit: usize,
     display_seq: u64,
+    log: Option<LogHandle>,
+    log_state: LogState,
+    log_options: LogOptions,
+    log_dropped_reported: bool,
 }
 
 impl ChannelManager {
-    pub fn spawn(app: AppHandle) -> ManagerHandle {
+    pub fn spawn(app: AppHandle, history: Arc<HistoryStore>) -> ManagerHandle {
         let (command_tx, command_rx) = mpsc::channel(MANAGER_COMMAND_CAPACITY);
         let (event_tx, event_rx) = mpsc::channel(MANAGER_EVENT_CAPACITY);
         let manager = Self {
             app,
+            history,
             command_rx,
             event_rx,
             event_tx,
@@ -54,6 +67,10 @@ impl ChannelManager {
             buffer_limit: DEFAULT_BUFFER_LIMIT_BYTES
                 .clamp(MIN_BUFFER_LIMIT_BYTES, MAX_BUFFER_LIMIT_BYTES),
             display_seq: 1,
+            log: None,
+            log_state: LogState::inactive(),
+            log_options: LogOptions::default(),
+            log_dropped_reported: false,
         };
         tauri::async_runtime::spawn(manager.run());
         ManagerHandle::new(command_tx)
@@ -74,9 +91,13 @@ impl ChannelManager {
                         self.handle_event(tagged.role, tagged.event).await;
                     }
                 }
-                _ = ticker.tick() => self.emit_stats(),
+                _ = ticker.tick() => {
+                    self.emit_stats();
+                    self.check_log_failure();
+                }
             }
         }
+        self.stop_log();
         self.close_all().await;
     }
 
@@ -125,6 +146,22 @@ impl ChannelManager {
             }
             ManagerCommand::GetStats { reply } => {
                 let result = self.current_stats();
+                let _ = reply.send(result);
+            }
+            ManagerCommand::SetBufferLimit { limit_bytes, reply } => {
+                let result = self.set_buffer_limit(limit_bytes);
+                let _ = reply.send(result);
+            }
+            ManagerCommand::StartLog { directory, reply } => {
+                let result = self.start_log(directory);
+                let _ = reply.send(result);
+            }
+            ManagerCommand::StopLog { reply } => {
+                let result = Ok(self.stop_log());
+                let _ = reply.send(result);
+            }
+            ManagerCommand::SetLogOptions { options, reply } => {
+                let result = self.set_log_options(options);
                 let _ = reply.send(result);
             }
         }
@@ -219,7 +256,7 @@ impl ChannelManager {
     ) -> Result<SendResult, AppError> {
         let payload = format::encode_send(request.format, &request.content, request.line_ending)?;
         let seq = self.next_display_seq();
-        let (bytes_written, display, role, connection_id) = {
+        let (bytes_written, display, role, connection_id, target_label) = {
             let session = self
                 .session_mut(request.role)
                 .ok_or_else(|| AppError::new(ErrorCode::ChannelNotOpen, "当前通道未打开"))?;
@@ -234,14 +271,30 @@ impl ChannelManager {
                 SendTarget::Connection(id) => id,
                 _ => 0,
             };
-            (bytes_written, display, session.role, connection_id)
+            let target_label = Self::target_label(session, request.target);
+            (
+                bytes_written,
+                display,
+                session.role,
+                connection_id,
+                target_label,
+            )
         };
+        let sent_at = now_ms();
+        self.log_entry(Direction::Tx, role, connection_id, sent_at, &display);
+        let history = self.history.record(
+            request.content,
+            request.format,
+            target_label,
+            bytes_written,
+        );
+        let _ = self.app.emit("history_changed", history);
         self.send_frame(DataFrame {
             kind: FrameKind::Entry,
             role,
-            direction: crate::types::Direction::Tx,
+            direction: Direction::Tx,
             seq,
-            received_at_ms: now_ms(),
+            received_at_ms: sent_at,
             connection_id,
             payload: display.into_bytes(),
         });
@@ -345,6 +398,137 @@ impl ChannelManager {
         self.display_seq = self.display_seq.saturating_add(1);
         seq
     }
+
+    fn set_buffer_limit(&mut self, limit_bytes: usize) -> Result<(), AppError> {
+        let clamped = limit_bytes.clamp(MIN_BUFFER_LIMIT_BYTES, MAX_BUFFER_LIMIT_BYTES);
+        self.buffer_limit = clamped;
+        let mut notices = Vec::new();
+        for role in [ChannelRole::Primary, ChannelRole::Forward] {
+            if let Some(session) = self.session_mut(role) {
+                if let Some(notice) = session.ring.set_max_bytes(clamped) {
+                    notices.push((role, notice));
+                }
+            }
+        }
+        for (role, notice) in notices {
+            self.handle_drop(role, notice);
+        }
+        self.emit_stats();
+        Ok(())
+    }
+
+    fn start_log(&mut self, directory: String) -> Result<LogState, AppError> {
+        if directory.trim().is_empty() {
+            return Err(AppError::new(
+                ErrorCode::InvalidConfig,
+                "请先选择日志目录",
+            ));
+        }
+        self.stop_log();
+        let handle =
+            LogHandle::spawn(self.app.clone(), Path::new(directory.trim()), self.log_options.clone())?;
+        self.log_state = LogState {
+            is_active: true,
+            directory: Some(handle.directory().display().to_string()),
+            error: None,
+        };
+        self.log_dropped_reported = false;
+        self.log = Some(handle);
+        self.emit_log_state();
+        Ok(self.log_state.clone())
+    }
+
+    fn stop_log(&mut self) -> LogState {
+        if let Some(handle) = self.log.take() {
+            handle.stop();
+        }
+        self.log_state = LogState::inactive();
+        self.emit_log_state();
+        self.log_state.clone()
+    }
+
+    fn set_log_options(&mut self, options: LogOptions) -> Result<LogState, AppError> {
+        validate_timestamp_format(&options.timestamp_format)
+            .map_err(|message| AppError::new(ErrorCode::InvalidConfig, message))?;
+        self.log_options = options.clone();
+        if let Some(handle) = self.log.as_ref() {
+            handle.set_options(options);
+        }
+        Ok(self.log_state.clone())
+    }
+
+    fn emit_log_state(&self) {
+        let _ = self.app.emit("log_state_changed", self.log_state.clone());
+    }
+
+    /// Detects a fatal writer-thread error and surfaces it as a state change.
+    fn check_log_failure(&mut self) {
+        let failure = self.log.as_ref().and_then(|handle| handle.poll_failure());
+        let Some(message) = failure else {
+            return;
+        };
+        let directory = self.log_state.directory.clone();
+        self.log = None;
+        self.log_state = LogState {
+            is_active: false,
+            directory,
+            error: Some(message),
+        };
+        self.emit_log_state();
+    }
+
+    /// Pushes one displayed line group to the log writer (non-blocking).
+    pub(super) fn log_entry(
+        &mut self,
+        direction: crate::types::Direction,
+        role: ChannelRole,
+        connection_id: u32,
+        received_at_ms: u64,
+        text: &str,
+    ) {
+        let Some(format) = self.session(role).map(|session| session.format) else {
+            return;
+        };
+        let Some(handle) = self.log.as_ref() else {
+            return;
+        };
+        let record = crate::logging::LogRecord {
+            received_at_ms,
+            direction,
+            role,
+            connection_id,
+            format,
+            text: text.to_string(),
+        };
+        if !handle.try_record(record) && !self.log_dropped_reported {
+            self.log_dropped_reported = true;
+            self.emit_notice(
+                "warning",
+                "logQueueFull",
+                "日志写入队列已满，已丢弃日志行".to_string(),
+                Some(role),
+            );
+        }
+    }
+
+    fn target_label(session: &Session, target: SendTarget) -> String {
+        match target {
+            SendTarget::Connection(id) => session
+                .connections
+                .iter()
+                .find(|connection| connection.id == id)
+                .map_or_else(|| format!("#{id}"), |connection| connection.label.clone()),
+            SendTarget::Broadcast => "全部连接".to_string(),
+            SendTarget::Active => match session.connections.as_slice() {
+                [only] if is_server_kind(session.kind) => only.label.clone(),
+                _ => "当前通道".to_string(),
+            },
+        }
+    }
+}
+
+fn is_server_kind(kind: TransportKind) -> bool {
+    matches!(kind, TransportKind::TcpServer | TransportKind::WsServer)
 }
 
 #[cfg(test)]

@@ -84,6 +84,7 @@ impl ChannelManager {
         };
         let display_seq = self.next_display_seq();
         let mut frame = None;
+        let mut display_text = None;
         let mut drop_notice = None;
         if let Some(session) = self.session_mut(role) {
             session.record_connection_rx(connection_id, bytes.len());
@@ -91,6 +92,7 @@ impl ChannelManager {
             let text = session.format_chunk(&chunk);
             session.record_rx(chunk.payload.len());
             drop_notice = session.push_chunk(chunk);
+            display_text = Some(text.clone());
             frame = Some(DataFrame {
                 kind: FrameKind::Entry,
                 role,
@@ -100,6 +102,9 @@ impl ChannelManager {
                 connection_id,
                 payload: text.into_bytes(),
             });
+        }
+        if let Some(text) = display_text {
+            self.log_entry(Direction::Rx, role, connection_id, received_at_ms, &text);
         }
         if let Some(frame) = frame {
             self.send_frame(frame);
@@ -145,7 +150,7 @@ impl ChannelManager {
         }
     }
 
-    fn handle_drop(&mut self, role: ChannelRole, notice: DropNotice) {
+    pub(super) fn handle_drop(&mut self, role: ChannelRole, notice: DropNotice) {
         self.send_frame(DataFrame {
             kind: FrameKind::Drop,
             role,

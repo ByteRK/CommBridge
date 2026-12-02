@@ -5,15 +5,20 @@ import type { UnlistenFn } from '@tauri-apps/api/event';
 import ConnectionList from './components/ConnectionList.vue';
 import ForwardPanel from './components/ForwardPanel.vue';
 import HistoryPanel from './components/HistoryPanel.vue';
+import LogPanel from './components/LogPanel.vue';
 import ReceivePanel from './components/ReceivePanel.vue';
 import SendPanel from './components/SendPanel.vue';
 import StatusBar from './components/StatusBar.vue';
 import TransportConfigPanel from './components/TransportConfigPanel.vue';
 import {
   APP_VERSION,
+  BUFFER_LIMIT_MIB_MAX,
+  BUFFER_LIMIT_MIB_MIN,
+  BUFFER_LIMIT_MIB_STEP,
   CONFIG_PERSIST_DEBOUNCE_MS,
   FLUSH_INTERVAL_MS,
-  MAX_SEND_HISTORY_ITEMS,
+  LOG_OPTIONS_DEBOUNCE_MS,
+  MIB_BYTES,
 } from './constants';
 import {
   decodeDataFrame,
@@ -25,20 +30,31 @@ import { DisplayBuffer, type DisplayBlock } from './display/displayBuffer';
 import {
   attachDataChannel,
   clearBuffer,
+  clearHistory,
   closeChannel,
   createDataChannel,
+  deleteHistory,
   disconnectConnection,
   getStats,
+  listHistory,
   listSerialPorts,
   loadConfig,
   onAppNotice,
   onChannelStateChanged,
   onConnectionListChanged,
+  onHistoryChanged,
+  onLogStateChanged,
   onStatsUpdated,
   openChannel,
+  pickLogDirectory,
   saveConfig,
   sendData,
+  setBufferLimit,
   setDisplayFormat,
+  setHistoryPinned,
+  setLogOptions,
+  startLog,
+  stopLog,
 } from './services/tauri/channelService';
 import type {
   AppConfig,
@@ -47,14 +63,16 @@ import type {
   ConnectionInfo,
   DisplayFormat,
   ForwardConfig,
+  HistoryEntry,
+  HistoryView,
   LineEnding,
+  LogState,
   SerialPortInfo,
   SendTarget,
   Theme,
   TransportConfig,
   TransportKind,
 } from './types/ipc';
-import type { SendHistoryItem } from './types/ui';
 import {
   applyForwardConfig,
   applyTransportConfig,
@@ -68,7 +86,8 @@ import {
   validateForwardDraft,
   type ForwardMode,
 } from './types/transportDraft';
-import { channelStateIcon, channelStateLabel } from './utils/format';
+import { channelStateIcon, channelStateLabel, formatByteCount } from './utils/format';
+import { directoryName, joinDirectory } from './utils/path';
 import { sendTargetLabel } from './utils/sendTarget';
 
 // ---------------------------------------------------------------------------
@@ -105,7 +124,30 @@ const sendError = ref('');
 const sendInfo = ref('');
 const isSending = ref(false);
 const sendTarget = ref<SendTarget>('active');
-const sendHistory = ref<SendHistoryItem[]>([]);
+
+// 发送历史由后端维护（固定项持久化），前端只缓存最新 HistoryView。
+const historyView = ref<HistoryView>({
+  entries: [],
+  isPersistenceEnabled: true,
+  error: null,
+});
+const historyError = ref('');
+const historyBusy = ref(false);
+
+// 日志：默认关闭，选项随配置持久化但不自动开启。
+const logState = ref<LogState>({ isActive: false, directory: null, error: null });
+const logLastDirectory = ref<string | null>(null);
+const logTimestampEnabled = ref(true);
+/** 已生效/已持久化的格式。 */
+const logTimestampFormat = ref('%H:%M:%S%.3f');
+/** 输入框当前文本（可能尚未通过后端校验）。 */
+const logTimestampFormatInput = ref('%H:%M:%S%.3f');
+const logError = ref('');
+const logBusy = ref(false);
+
+// 接收缓冲上限（MiB），随 ui.bufferLimitBytes 持久化。
+const bufferLimitMiB = ref(4);
+const bufferLimitError = ref('');
 
 const serialPorts = ref<SerialPortInfo[]>([]);
 const connections = ref<ConnectionInfo[]>([]);
@@ -159,6 +201,17 @@ const forwardHint = computed(() => {
   return `转发已开启（${modeText} → ${describeForwardConfig(config)}）：自动双向透传；手动发送仅写入源串口。`;
 });
 
+/** 日志默认目录：exe 同级配置文件的目录 + logs。 */
+const defaultLogDirectory = computed(() => {
+  if (configPath.value === '') {
+    return '';
+  }
+  const base = directoryName(configPath.value);
+  return base ? joinDirectory(base, 'logs') : '';
+});
+
+const effectiveLogDirectory = computed(() => logLastDirectory.value ?? defaultLogDirectory.value);
+
 // ---------------------------------------------------------------------------
 // 高频数据通道 + 批量刷新
 // ---------------------------------------------------------------------------
@@ -166,8 +219,8 @@ const forwardHint = computed(() => {
 const displayBuffer = new DisplayBuffer();
 let flushTimer: number | null = null;
 let persistTimer: number | null = null;
+let logFormatTimer: number | null = null;
 let dataChannel: Channel<ArrayBuffer> | null = null;
-let historySeq = 0;
 let configReady = false;
 const unlistenFns: UnlistenFn[] = [];
 
@@ -241,10 +294,16 @@ function buildAppConfig(): AppConfig {
     schemaVersion: 1,
     lastChannel: buildConfig(),
     lastForward: buildForwardConfig(),
+    log: {
+      lastDirectory: logLastDirectory.value,
+      isTimestampEnabled: logTimestampEnabled.value,
+      timestampFormat: logTimestampFormat.value,
+    },
     ui: {
       theme: theme.value,
       format: format.value,
       showHexOffset: showHexOffset.value,
+      bufferLimitBytes: Math.round(bufferLimitMiB.value * MIB_BYTES),
     },
   };
 }
@@ -282,6 +341,15 @@ function applyConfig(config: AppConfig): void {
   applyTheme(config.ui.theme);
   format.value = config.ui.format;
   showHexOffset.value = config.ui.showHexOffset;
+  bufferLimitMiB.value = config.ui.bufferLimitBytes / MIB_BYTES;
+
+  logLastDirectory.value =
+    config.log.lastDirectory && config.log.lastDirectory.trim() !== ''
+      ? config.log.lastDirectory
+      : null;
+  logTimestampEnabled.value = config.log.isTimestampEnabled;
+  logTimestampFormat.value = config.log.timestampFormat;
+  logTimestampFormatInput.value = config.log.timestampFormat;
 
   const channel = config.lastChannel;
   if (channel) {
@@ -453,6 +521,198 @@ function toggleTheme(): void {
 }
 
 // ---------------------------------------------------------------------------
+// 接收缓冲上限（随 ui.bufferLimitBytes 持久化，即时生效）
+// ---------------------------------------------------------------------------
+
+function clampBufferLimitMiB(value: number): number {
+  const rounded = Math.round(value / BUFFER_LIMIT_MIB_STEP) * BUFFER_LIMIT_MIB_STEP;
+  return Math.min(BUFFER_LIMIT_MIB_MAX, Math.max(BUFFER_LIMIT_MIB_MIN, rounded));
+}
+
+async function syncBufferLimitToBackend(): Promise<void> {
+  const bytes = Math.round(bufferLimitMiB.value * MIB_BYTES);
+  try {
+    await setBufferLimit(bytes);
+    stats.value = { ...stats.value, bufferLimitBytes: bytes };
+  } catch (error) {
+    bufferLimitError.value = describeError(error);
+  }
+}
+
+async function applyBufferLimitMiB(value: number): Promise<void> {
+  const clamped = clampBufferLimitMiB(value);
+  bufferLimitMiB.value = clamped;
+  const bytes = Math.round(clamped * MIB_BYTES);
+  stats.value = { ...stats.value, bufferLimitBytes: bytes };
+  try {
+    await setBufferLimit(bytes);
+    bufferLimitError.value = '';
+    schedulePersist();
+  } catch (error) {
+    bufferLimitError.value = describeError(error);
+  }
+}
+
+function handleBufferLimitChange(event: Event): void {
+  const input = event.target as HTMLInputElement;
+  const parsed = Number(input.value);
+  if (!Number.isFinite(parsed)) {
+    bufferLimitError.value = `缓冲上限需为 ${BUFFER_LIMIT_MIB_MIN}–${BUFFER_LIMIT_MIB_MAX} MiB 的数字`;
+    input.value = String(bufferLimitMiB.value);
+    return;
+  }
+  void applyBufferLimitMiB(parsed);
+}
+
+// ---------------------------------------------------------------------------
+// 日志：目录 / 选项 / 开关；状态以 log_state_changed 事件为准
+// ---------------------------------------------------------------------------
+
+async function applyLogOptions(nextEnabled: boolean, nextFormat: string): Promise<void> {
+  try {
+    logState.value = await setLogOptions({
+      isTimestampEnabled: nextEnabled,
+      timestampFormat: nextFormat,
+    });
+    logTimestampEnabled.value = nextEnabled;
+    logTimestampFormat.value = nextFormat;
+    logError.value = '';
+    schedulePersist();
+  } catch (error) {
+    logError.value = describeError(error);
+  }
+}
+
+function handleLogTimestampToggle(enabled: boolean): void {
+  void applyLogOptions(enabled, logTimestampFormatInput.value);
+}
+
+function handleLogFormatInput(value: string): void {
+  logTimestampFormatInput.value = value;
+  logError.value = '';
+  if (logFormatTimer !== null) {
+    window.clearTimeout(logFormatTimer);
+  }
+  logFormatTimer = window.setTimeout(() => {
+    logFormatTimer = null;
+    void applyLogOptions(logTimestampEnabled.value, logTimestampFormatInput.value);
+  }, LOG_OPTIONS_DEBOUNCE_MS);
+}
+
+async function handleLogToggle(): Promise<void> {
+  if (logBusy.value) {
+    return;
+  }
+  logBusy.value = true;
+  logError.value = '';
+  try {
+    if (logState.value.isActive) {
+      logState.value = await stopLog();
+      return;
+    }
+    const directory = effectiveLogDirectory.value;
+    if (directory === '') {
+      logError.value = '请先选择日志目录';
+      return;
+    }
+    logState.value = await startLog(directory);
+    logLastDirectory.value = directory;
+    schedulePersist();
+  } catch (error) {
+    const message = describeError(error);
+    logError.value = message;
+    logState.value = {
+      isActive: false,
+      directory: logState.value.directory,
+      error: message,
+    };
+  } finally {
+    logBusy.value = false;
+  }
+}
+
+async function handlePickLogDirectory(): Promise<void> {
+  if (logBusy.value) {
+    return;
+  }
+  logBusy.value = true;
+  logError.value = '';
+  try {
+    const directory = await pickLogDirectory();
+    if (directory === null) {
+      return;
+    }
+    logLastDirectory.value = directory;
+    schedulePersist();
+    if (logState.value.isActive) {
+      logState.value = await startLog(directory);
+    }
+  } catch (error) {
+    logError.value = describeError(error);
+  } finally {
+    logBusy.value = false;
+  }
+}
+
+/** 启动时把持久化的时间戳选项同步给后端（不开启日志）。 */
+async function syncLogOptionsToBackend(): Promise<void> {
+  try {
+    logState.value = await setLogOptions({
+      isTimestampEnabled: logTimestampEnabled.value,
+      timestampFormat: logTimestampFormat.value,
+    });
+  } catch (error) {
+    logError.value = describeError(error);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 发送历史：后端维护（固定项持久化），前端只渲染最新 HistoryView
+// ---------------------------------------------------------------------------
+
+async function loadHistory(): Promise<void> {
+  try {
+    historyView.value = await listHistory();
+    historyError.value = '';
+  } catch (error) {
+    historyError.value = describeError(error);
+  }
+}
+
+async function runHistoryAction(action: () => Promise<HistoryView>): Promise<void> {
+  if (historyBusy.value) {
+    return;
+  }
+  historyBusy.value = true;
+  historyError.value = '';
+  try {
+    historyView.value = await action();
+  } catch (error) {
+    historyError.value = describeError(error);
+  } finally {
+    historyBusy.value = false;
+  }
+}
+
+function handleHistoryTogglePin(entry: HistoryEntry): void {
+  void runHistoryAction(() => setHistoryPinned(entry.id, !entry.isPinned));
+}
+
+function handleHistoryDelete(entry: HistoryEntry): void {
+  void runHistoryAction(() => deleteHistory(entry.id));
+}
+
+function handleHistoryClear(includePinned: boolean): void {
+  void runHistoryAction(() => clearHistory(includePinned));
+}
+
+function handleHistoryFill(entry: HistoryEntry): void {
+  sendContent.value = entry.content;
+  sendError.value = '';
+  sendInfo.value = '';
+}
+
+// ---------------------------------------------------------------------------
 // 发送：HEX 校验、目标、历史
 // ---------------------------------------------------------------------------
 
@@ -480,26 +740,6 @@ function handleContentChange(value: string): void {
 
 function handleTargetChange(target: SendTarget): void {
   sendTarget.value = target;
-}
-
-function recordHistory(
-  content: string,
-  sentFormat: DisplayFormat,
-  target: SendTarget,
-  targetText: string,
-  bytesWritten: number,
-): void {
-  historySeq += 1;
-  const item: SendHistoryItem = {
-    id: historySeq,
-    content,
-    format: sentFormat,
-    target,
-    targetLabel: targetText,
-    sentAtMs: Date.now(),
-    bytesWritten,
-  };
-  sendHistory.value = [item, ...sendHistory.value].slice(0, MAX_SEND_HISTORY_ITEMS);
 }
 
 async function handleSend(): Promise<void> {
@@ -530,18 +770,11 @@ async function handleSend(): Promise<void> {
       target,
     });
     sendInfo.value = `已发送 ${result.bytesWritten} 字节 → ${targetText}`;
-    recordHistory(content, sentFormat, target, targetText, result.bytesWritten);
   } catch (error) {
     sendError.value = describeError(error);
   } finally {
     isSending.value = false;
   }
-}
-
-function handleHistoryFill(item: SendHistoryItem): void {
-  sendContent.value = item.content;
-  sendError.value = '';
-  sendInfo.value = '';
 }
 
 async function handleDisconnect(connectionId: number): Promise<void> {
@@ -654,6 +887,18 @@ async function registerEvents(): Promise<void> {
     await onAppNotice((payload) => {
       noticeMessage.value = payload.message;
     }),
+    await onLogStateChanged((payload) => {
+      logState.value = payload;
+      if (payload.error) {
+        logError.value = payload.error;
+      } else if (payload.isActive) {
+        logError.value = '';
+      }
+    }),
+    await onHistoryChanged((payload) => {
+      historyView.value = payload;
+      historyError.value = '';
+    }),
   );
 }
 
@@ -682,6 +927,9 @@ onMounted(async () => {
     noticeMessage.value = describeError(error);
   }
   configReady = true;
+  await syncLogOptionsToBackend();
+  await syncBufferLimitToBackend();
+  await loadHistory();
   try {
     const current = await getStats();
     if (current.role === 'primary') {
@@ -704,6 +952,10 @@ onUnmounted(() => {
   if (persistTimer !== null) {
     window.clearTimeout(persistTimer);
     persistTimer = null;
+  }
+  if (logFormatTimer !== null) {
+    window.clearTimeout(logFormatTimer);
+    logFormatTimer = null;
   }
   dataChannel = null;
 });
@@ -772,14 +1024,49 @@ onUnmounted(() => {
           @kind-change="handleKindChange"
           @refresh-ports="refreshPorts"
         />
+
+        <LogPanel
+          :state="logState"
+          :directory="effectiveLogDirectory"
+          :is-timestamp-enabled="logTimestampEnabled"
+          :timestamp-format="logTimestampFormatInput"
+          :error="logError"
+          :busy="logBusy"
+          :persistence-enabled="persistenceEnabled"
+          @toggle="handleLogToggle"
+          @pick-directory="handlePickLogDirectory"
+          @timestamp-toggle="handleLogTimestampToggle"
+          @format-change="handleLogFormatInput"
+        />
+
+        <section class="buffer-section">
+          <div class="panel-head">
+            <h3>接收缓冲上限</h3>
+            <span class="hint">{{ formatByteCount(stats.bufferLimitBytes) }}</span>
+          </div>
+          <label class="field">
+            <span class="label">
+              上限 (MiB · {{ BUFFER_LIMIT_MIB_MIN }}–{{ BUFFER_LIMIT_MIB_MAX }})
+            </span>
+            <input
+              :value="bufferLimitMiB"
+              type="number"
+              :min="BUFFER_LIMIT_MIB_MIN"
+              :max="BUFFER_LIMIT_MIB_MAX"
+              :step="BUFFER_LIMIT_MIB_STEP"
+              @change="handleBufferLimitChange"
+            />
+          </label>
+          <p v-if="bufferLimitError" class="error">{{ bufferLimitError }}</p>
+          <p v-else class="hint">超限丢弃最旧数据；修改后立即生效并持久化。</p>
+        </section>
+
         <div class="panel-notes">
           <p v-if="channelError" class="error">{{ channelError }}</p>
           <p v-if="noticeMessage" class="notice">{{ noticeMessage }}</p>
           <p v-if="configPath" class="config-path" :title="configPath">配置：{{ configPath }}</p>
           <p v-if="!persistenceEnabled" class="notice">配置目录不可写，本次仅内存保存</p>
-          <p class="hint">
-            阶段 3：串口转发（定向转发 / 服务端透传）已接入；日志与固定历史在阶段 4。
-          </p>
+          <p class="hint">阶段 4：日志、发送历史、缓冲上限已接入。</p>
         </div>
       </aside>
 
@@ -836,7 +1123,15 @@ onUnmounted(() => {
           @target-change="handleTargetChange"
           @disconnect="handleDisconnect"
         />
-        <HistoryPanel :items="sendHistory" @fill="handleHistoryFill" />
+        <HistoryPanel
+          :view="historyView"
+          :error="historyError"
+          :busy="historyBusy"
+          @fill="handleHistoryFill"
+          @toggle-pin="handleHistoryTogglePin"
+          @delete="handleHistoryDelete"
+          @clear="handleHistoryClear"
+        />
       </aside>
     </main>
 
@@ -849,6 +1144,8 @@ onUnmounted(() => {
       :forward-active="forwardActive"
       :forward-state="forwardState"
       :forward-stats="forwardStats"
+      :log-state="logState"
+      @retry-log="handleLogToggle"
     />
   </div>
 </template>
@@ -1012,6 +1309,25 @@ onUnmounted(() => {
   font-size: 10px;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.buffer-section {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin-top: var(--space-2);
+  padding-top: var(--space-2);
+  border-top: 1px solid var(--color-border);
+}
+
+.buffer-section .field {
+  display: grid;
+  gap: 3px;
+}
+
+.buffer-section .field > .label {
+  color: var(--color-text-muted);
+  font-size: var(--font-size-small);
 }
 
 @media (max-width: 1180px) {

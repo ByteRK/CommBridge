@@ -12,6 +12,9 @@ import type {
   ConnectionListEvent,
   DisplayFormat,
   ForwardConfig,
+  HistoryView,
+  LogOptions,
+  LogState,
   SendDataRequest,
   SendResult,
   SerialPortInfo,
@@ -71,6 +74,42 @@ export async function getStats(): Promise<StatsEvent> {
   return invoke<StatsEvent>('get_stats');
 }
 
+export async function setBufferLimit(limitBytes: number): Promise<void> {
+  await invoke('set_buffer_limit', { limitBytes });
+}
+
+export async function startLog(directory: string): Promise<LogState> {
+  return invoke<LogState>('start_log', { directory });
+}
+
+export async function stopLog(): Promise<LogState> {
+  return invoke<LogState>('stop_log');
+}
+
+export async function setLogOptions(request: LogOptions): Promise<LogState> {
+  return invoke<LogState>('set_log_options', { request });
+}
+
+export async function pickLogDirectory(): Promise<string | null> {
+  return invoke<string | null>('pick_log_directory');
+}
+
+export async function listHistory(): Promise<HistoryView> {
+  return invoke<HistoryView>('list_history');
+}
+
+export async function setHistoryPinned(id: number, isPinned: boolean): Promise<HistoryView> {
+  return invoke<HistoryView>('set_history_pinned', { id, isPinned });
+}
+
+export async function deleteHistory(id: number): Promise<HistoryView> {
+  return invoke<HistoryView>('delete_history', { id });
+}
+
+export async function clearHistory(includePinned: boolean): Promise<HistoryView> {
+  return invoke<HistoryView>('clear_history', { includePinned });
+}
+
 export async function loadConfig(): Promise<ConfigView> {
   return invoke<ConfigView>('load_config');
 }
@@ -95,4 +134,12 @@ export function onConnectionListChanged(
 
 export function onAppNotice(handler: (payload: AppNoticeEvent) => void): Promise<UnlistenFn> {
   return listen<AppNoticeEvent>('app_notice', (event) => handler(event.payload));
+}
+
+export function onLogStateChanged(handler: (payload: LogState) => void): Promise<UnlistenFn> {
+  return listen<LogState>('log_state_changed', (event) => handler(event.payload));
+}
+
+export function onHistoryChanged(handler: (payload: HistoryView) => void): Promise<UnlistenFn> {
+  return listen<HistoryView>('history_changed', (event) => handler(event.payload));
 }

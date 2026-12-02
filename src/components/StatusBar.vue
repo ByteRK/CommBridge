@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue';
-import type { ChannelStats, ChannelState, DisplayFormat } from '../types/ipc';
+import type { ChannelStats, ChannelState, DisplayFormat, LogState } from '../types/ipc';
 import {
   channelStateIcon,
   channelStateLabel,
@@ -17,6 +17,11 @@ const props = defineProps<{
   forwardActive: boolean;
   forwardState: ChannelState;
   forwardStats: ChannelStats;
+  logState: LogState;
+}>();
+
+const emit = defineEmits<{
+  (event: 'retry-log'): void;
 }>();
 
 const bufferPercent = computed(() => {
@@ -76,7 +81,22 @@ const bufferText = computed(
       </span>
     </template>
     <span class="sep" />
-    <span class="log-status" title="日志功能将在阶段 4 提供">
+    <button
+      v-if="!logState.isActive && logState.error"
+      class="log-status log-error"
+      :title="`日志写入失败：${logState.error}（点击重试）`"
+      @click="emit('retry-log')"
+    >
+      <span class="state-icon">▲</span> 日志 错误
+    </button>
+    <span
+      v-else-if="logState.isActive"
+      class="log-status log-on"
+      :title="logState.directory ? `日志目录：${logState.directory}` : '日志记录中'"
+    >
+      <span class="state-icon">●</span> 日志 开
+    </span>
+    <span v-else class="log-status" title="日志未开启（左栏可开启自动保存）">
       <span class="state-icon">○</span> 日志 关
     </span>
     <span class="spacer" />
@@ -195,5 +215,24 @@ b {
   display: inline-flex;
   align-items: center;
   gap: 3px;
+}
+
+.log-status.log-on {
+  color: var(--color-success);
+}
+
+.log-status.log-error {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--color-danger);
+  font-family: inherit;
+  font-size: inherit;
+  text-decoration: underline dotted;
+  cursor: pointer;
+}
+
+.log-status.log-error:hover {
+  text-decoration: underline;
 }
 </style>

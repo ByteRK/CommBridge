@@ -76,3 +76,11 @@ pub async fn disconnect_connection(
 pub async fn get_stats(state: State<'_, AppState>) -> Result<StatsEvent, AppError> {
     state.manager.get_stats().await
 }
+
+#[tauri::command]
+pub async fn set_buffer_limit(
+    state: State<'_, AppState>,
+    limit_bytes: usize,
+) -> Result<(), AppError> {
+    state.manager.set_buffer_limit(limit_bytes).await
+}

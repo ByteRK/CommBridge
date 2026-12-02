@@ -8,6 +8,7 @@ webview-profile/
 commbridge.config.json
 commbridge.config.invalid.json
 commbridge.config.json.tmp
+commbridge.history.jsonl
 .commbridge.lock
 
 *.log
