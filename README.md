@@ -1,8 +1,8 @@
 # CommBridge（通联调试台）
 
-多传输通讯调试工具。当前版本 **v0.4.0（阶段 4）**：串口、TCP 客户端/服务端、UDP、UDP 广播、WebSocket 客户端/服务端、串口转发（定向转发 / 服务端透传），统一 Channel、连接管理、日志、发送历史、可配置接收缓冲与 1 秒收发统计。
+多传输通讯调试工具。当前版本 **v0.5.0（阶段 5）**：串口、TCP 客户端/服务端、UDP、UDP 广播、WebSocket 客户端/服务端、串口转发（定向转发 / 服务端透传），统一 Channel、连接管理、日志、发送历史、可配置接收缓冲、1 秒收发统计，以及三栏可拖拽、虚拟滚动、响应式布局与打包文档。
 
-架构与决策见 [docs/phase-0-architecture.md](docs/phase-0-architecture.md)。
+架构与决策见 [docs/phase-0-architecture.md](docs/phase-0-architecture.md)，打包说明见 [docs/packaging.md](docs/packaging.md)。
 
 ## 阶段进度
 
@@ -13,7 +13,7 @@
 | 2 | UDP / UDP 广播 / WebSocket 客户端与服务端 | 已完成（v0.2.0） |
 | 3 | 串口转发（定向 / 服务端） | 已完成（v0.3.0） |
 | 4 | 格式、日志、发送历史、统计完善 | 已完成（v0.4.0） |
-| 5 | UI 风格与打包 | 未开始 |
+| 5 | UI 风格与打包 | 已完成（v0.5.0） |
 | 6 | Parser 扩展验证 | 未开始 |
 
 ## 已实现
@@ -37,6 +37,8 @@
 - 接收缓冲：默认 4 MiB，可在 256 KiB–64 MiB 间配置；超限整段丢弃最旧数据并可一键调整；超限提示条可关闭。
 - 接收/发送格式：ASCII / UTF-8 / HEX 可切换；HEX dump 带空格、不可打印字符 `.` 占位、偏移开关默认关闭；发送 HEX 行内校验。
 - 接收/发送统计：总字节与 1 秒滑动窗口速度，1 Hz 刷新。
+- UI：深色默认 + 浅色主题；左/中/右三栏宽度可拖拽（双击复位、键盘方向键调整）；接收窗口按文本行高做虚拟滚动（只渲染可视区），向上滚动暂停跟随并提供“回到底部”；数据区字号 12–16px 可配置；窗口宽度 < 1024px 时右栏自动变抽屉、左栏可收起；连接/转发/日志状态均为颜色+图标+文字三重编码；`Ctrl+Enter` 发送、`Esc` 关闭抽屉并移出焦点。
+- 打包：便携单 exe（`tauri build --no-bundle`）、Windows NSIS、Linux AppImage、macOS DMG 的配置与依赖说明见 [docs/packaging.md](docs/packaging.md)；WebView2 缺失说明、数据目录与只读目录降级均已记录。
 - 配置持久化：exe 同级 `commbridge.config.json`，保存上次通道（7 种配置）、转发配置、主题、格式、偏移、缓冲上限、日志目录与时间戳选项；启动只恢复配置，不自动连接、不自动开日志。
 - 前端：Vue 3 + TypeScript，三栏布局，高频数据走二进制 Channel，不进入深层响应式状态。
 
@@ -57,15 +59,25 @@ npm run tauri dev
 
 ```powershell
 npm run tauri build -- --no-bundle
-# 产物：src-tauri/target/release/commbridge.exe
+# 产物：src-tauri/target/release/commbridge.exe（单文件，依赖系统 WebView2）
 ```
+
+安装包与跨平台构建（Windows NSIS / Linux AppImage / macOS DMG、依赖与图标说明）见
+[docs/packaging.md](docs/packaging.md)。
 
 ## 验证
 
 ```powershell
 cargo test --manifest-path src-tauri/Cargo.toml
 npm run build
+
+# 便携单 exe 构建验证（release + LTO，约 2 分钟）
+npm run tauri build -- --no-bundle
+# 产物：src-tauri/target/release/commbridge.exe（约 9 MB）
 ```
+
+release 冒烟：启动该 exe 应创建窗口、exe 同级 `webview-profile/` 与 `.commbridge.lock`；
+若 WebView2 不可用请参考下方「WebView2 数据目录」。
 
 Rust 测试覆盖：TCP 服务端/客户端回环、第二连接拒绝、指定连接发送与断开；UDP 点对点回环；UDP 广播发送；WebSocket 服务端/客户端回环、第二客户端拒绝与断开；格式编解码、HEX 校验、接收缓冲丢弃与上限调整、1 秒滑动统计、IPC 帧编解码、发送目标线格式、配置持久化（含日志与缓冲上限字段）、串口转发配置校验、日志行渲染与实例目录写盘、固定发送历史持久化/取消固定/删除/清空。
 
@@ -94,11 +106,11 @@ WebSocket 集成测试使用本机端口 39221–39222，TCP 使用 39123–3912
 
 ## 尚未实现
 
-- 三栏拖拽、虚拟滚动、浅色主题完善与打包配置（阶段 5）。
 - Parser/Formatter 可插拔管道与示例解析器（阶段 6）；当前日志与显示使用同一份直通格式化结果。
+- Linux / macOS 实机打包与 WebView 差异验证（配置与步骤已写入打包文档，Windows 已验证）。
 
 ## 目录
 
 - `src/`：Vue 前端；`src/components/` 为面板组件，`src/services/tauri/` 集中 IPC 封装。
 - `src-tauri/`：Rust 后端；`transport/` 为各传输实现，`channel/manager/` 为单任务 actor（命令、事件路由、透传），`channel/` 为 Session、缓冲与统计，`logging/` 为日志写入线程，`history/` 为发送历史存储。
-- `docs/`：架构与决策。
+- `docs/`：架构与决策；`docs/packaging.md` 为各平台打包说明。

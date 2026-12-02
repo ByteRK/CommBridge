@@ -17,6 +17,14 @@ fn default_buffer_limit_bytes() -> usize {
     DEFAULT_BUFFER_LIMIT_BYTES
 }
 
+fn default_column_widths_px() -> [u32; 2] {
+    [264, 288]
+}
+
+fn default_font_size_px() -> u32 {
+    13
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UiConfig {
@@ -25,6 +33,12 @@ pub struct UiConfig {
     pub show_hex_offset: bool,
     #[serde(default = "default_buffer_limit_bytes")]
     pub buffer_limit_bytes: usize,
+    /// Left and right column widths in CSS pixels.
+    #[serde(default = "default_column_widths_px")]
+    pub column_widths_px: [u32; 2],
+    /// Data-area font size (12-16 px).
+    #[serde(default = "default_font_size_px")]
+    pub font_size_px: u32,
 }
 
 impl Default for UiConfig {
@@ -34,6 +48,8 @@ impl Default for UiConfig {
             format: DisplayFormat::Ascii,
             show_hex_offset: false,
             buffer_limit_bytes: DEFAULT_BUFFER_LIMIT_BYTES,
+            column_widths_px: default_column_widths_px(),
+            font_size_px: default_font_size_px(),
         }
     }
 }

@@ -238,7 +238,7 @@ function clear(includePinned: boolean): void {
   overflow: hidden;
   color: var(--color-text);
   font-family: var(--font-mono);
-  font-size: 12px;
+  font-size: var(--font-size-data);
   text-overflow: ellipsis;
   white-space: nowrap;
 }

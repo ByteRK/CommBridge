@@ -184,6 +184,10 @@ export interface UiConfig {
   format: DisplayFormat;
   showHexOffset: boolean;
   bufferLimitBytes: number;
+  /** [左栏, 右栏] 宽度，单位 CSS px。 */
+  columnWidthsPx: [number, number];
+  /** 数据区字号 12–16。 */
+  fontSizePx: number;
 }
 
 export interface LogConfig {

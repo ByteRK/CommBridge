@@ -18,6 +18,8 @@
   --color-tx: #8ab8e6;
   --color-tx-row: rgba(74, 158, 255, 0.07);
   --color-rx-row: transparent;
+  /* 抽屉遮罩：深色主题更暗，浅色主题降低不透明度保证可读。 */
+  --color-mask: rgba(0, 0, 0, 0.45);
   --font-ui: "Segoe UI", "SF Pro Text", system-ui, sans-serif;
   --font-mono: "Cascadia Mono", "JetBrains Mono", "Fira Code", Consolas, monospace;
   --font-size-ui: 13px;
@@ -47,6 +49,7 @@
   --color-accent-weak: #2f6fb5;
   --color-tx: #2f6fb5;
   --color-tx-row: rgba(47, 111, 181, 0.07);
+  --color-mask: rgba(0, 0, 0, 0.32);
 }
 
 * {

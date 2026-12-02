@@ -187,6 +187,8 @@ mod tests {
                 format: DisplayFormat::Hex,
                 show_hex_offset: true,
                 buffer_limit_bytes: 1024 * 1024,
+                column_widths_px: [240, 300],
+                font_size_px: 15,
             },
         }
     }
@@ -217,6 +219,11 @@ mod tests {
             view.config.ui.buffer_limit_bytes,
             sample_config().ui.buffer_limit_bytes
         );
+        assert_eq!(
+            view.config.ui.column_widths_px,
+            sample_config().ui.column_widths_px
+        );
+        assert_eq!(view.config.ui.font_size_px, sample_config().ui.font_size_px);
         assert_eq!(view.config.ui.theme, Theme::Light);
     }
 

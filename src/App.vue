@@ -15,10 +15,21 @@ import {
   BUFFER_LIMIT_MIB_MAX,
   BUFFER_LIMIT_MIB_MIN,
   BUFFER_LIMIT_MIB_STEP,
+  COLUMN_WIDTH_STEP_PX,
+  COMPACT_BREAKPOINT_PX,
   CONFIG_PERSIST_DEBOUNCE_MS,
+  DEFAULT_COLUMN_WIDTHS,
+  DEFAULT_FONT_SIZE_PX,
   FLUSH_INTERVAL_MS,
+  FONT_SIZE_MAX_PX,
+  FONT_SIZE_MIN_PX,
+  FONT_SIZE_OPTIONS,
+  LEFT_COLUMN_MAX_PX,
+  LEFT_COLUMN_MIN_PX,
   LOG_OPTIONS_DEBOUNCE_MS,
   MIB_BYTES,
+  RIGHT_COLUMN_MAX_PX,
+  RIGHT_COLUMN_MIN_PX,
 } from './constants';
 import {
   decodeDataFrame,
@@ -153,6 +164,25 @@ const serialPorts = ref<SerialPortInfo[]>([]);
 const connections = ref<ConnectionInfo[]>([]);
 const disconnectingIds = ref<number[]>([]);
 const rightPanelVisible = ref(true);
+const leftPanelVisible = ref(true);
+/** 窄窗口（内宽 < 1024）下右栏以抽屉展示。 */
+const isCompact = ref(
+  typeof window !== 'undefined'
+    ? window.matchMedia(`(max-width: ${COMPACT_BREAKPOINT_PX - 1}px)`).matches
+    : false,
+);
+const drawerOpen = ref(false);
+
+// 三栏宽度（[左栏, 右栏] px）与数据区字号，均持久化到 ui。
+const columnWidths = ref<[number, number]>([
+  DEFAULT_COLUMN_WIDTHS[0],
+  DEFAULT_COLUMN_WIDTHS[1],
+]);
+const fontSizePx = ref(DEFAULT_FONT_SIZE_PX);
+const draggingSide = ref<'left' | 'right' | null>(null);
+let dragStartX = 0;
+let dragStartWidth = 0;
+let compactMedia: MediaQueryList | null = null;
 
 // 转发通道（角色 forward）：与 primary 并行推送状态/统计/连接列表。
 const forwardState = ref<ChannelState>('closed');
@@ -171,6 +201,20 @@ const isOpening = computed(() => channelState.value === 'opening');
 const canOpen = computed(() => !isOpen.value && !isOpening.value);
 const supportsConnections = computed(() => supportsConnectionList(transportKind.value));
 const transportLabel = computed(() => TRANSPORT_LABELS[transportKind.value]);
+
+// 窄窗口：右栏折叠为抽屉；宽窗口恢复用户手动折叠状态。
+const effectiveRightVisible = computed(() =>
+  isCompact.value ? drawerOpen.value : rightPanelVisible.value,
+);
+const workspaceStyle = computed<Record<string, string>>(() => ({
+  '--left-width': `${columnWidths.value[0]}px`,
+  '--right-width': `${columnWidths.value[1]}px`,
+}));
+const workspaceClass = computed(() => ({
+  'left-collapsed': !leftPanelVisible.value,
+  'right-collapsed': !isCompact.value && !rightPanelVisible.value,
+  compact: isCompact.value,
+}));
 
 // 转发面板/状态栏展示用：打开时以实际配置为准，关闭时预览草稿配置。
 const forwardConfigPreview = computed<ForwardConfig | null>(() =>
@@ -304,6 +348,8 @@ function buildAppConfig(): AppConfig {
       format: format.value,
       showHexOffset: showHexOffset.value,
       bufferLimitBytes: Math.round(bufferLimitMiB.value * MIB_BYTES),
+      columnWidthsPx: [columnWidths.value[0], columnWidths.value[1]],
+      fontSizePx: fontSizePx.value,
     },
   };
 }
@@ -342,6 +388,9 @@ function applyConfig(config: AppConfig): void {
   format.value = config.ui.format;
   showHexOffset.value = config.ui.showHexOffset;
   bufferLimitMiB.value = config.ui.bufferLimitBytes / MIB_BYTES;
+  const widths = config.ui.columnWidthsPx;
+  columnWidths.value = [clampLeftColumn(widths[0]), clampRightColumn(widths[1])];
+  applyFontSize(config.ui.fontSizePx);
 
   logLastDirectory.value =
     config.log.lastDirectory && config.log.lastDirectory.trim() !== ''
@@ -518,6 +567,146 @@ function handleKindChange(kind: TransportKind): void {
 function toggleTheme(): void {
   applyTheme(theme.value === 'dark' ? 'light' : 'dark');
   schedulePersist();
+}
+
+// ---------------------------------------------------------------------------
+// 三栏宽度拖拽 / 数据区字号 / 响应式抽屉
+// ---------------------------------------------------------------------------
+
+function clampLeftColumn(value: number): number {
+  const width = Number.isFinite(value) ? Math.round(value) : DEFAULT_COLUMN_WIDTHS[0];
+  return Math.min(LEFT_COLUMN_MAX_PX, Math.max(LEFT_COLUMN_MIN_PX, width));
+}
+
+function clampRightColumn(value: number): number {
+  const width = Number.isFinite(value) ? Math.round(value) : DEFAULT_COLUMN_WIDTHS[1];
+  return Math.min(RIGHT_COLUMN_MAX_PX, Math.max(RIGHT_COLUMN_MIN_PX, width));
+}
+
+function normalizeFontSize(value: unknown): number {
+  const parsed = Number(value);
+  if (!Number.isFinite(parsed)) {
+    return DEFAULT_FONT_SIZE_PX;
+  }
+  return Math.min(FONT_SIZE_MAX_PX, Math.max(FONT_SIZE_MIN_PX, Math.round(parsed)));
+}
+
+function applyFontSize(size: number): void {
+  const clamped = normalizeFontSize(size);
+  fontSizePx.value = clamped;
+  document.documentElement.style.setProperty('--font-size-data', `${clamped}px`);
+}
+
+function handleFontSizeChange(event: Event): void {
+  applyFontSize(Number((event.target as HTMLSelectElement).value));
+  schedulePersist();
+}
+
+function startColumnDrag(side: 'left' | 'right', event: PointerEvent): void {
+  if (event.button !== 0) {
+    return;
+  }
+  event.preventDefault();
+  // 点击手柄时同步获取焦点，方便随后用方向键微调。
+  if (event.currentTarget instanceof HTMLElement) {
+    event.currentTarget.focus();
+  }
+  draggingSide.value = side;
+  dragStartX = event.clientX;
+  dragStartWidth = side === 'left' ? columnWidths.value[0] : columnWidths.value[1];
+  window.addEventListener('pointermove', handleColumnDragMove);
+  window.addEventListener('pointerup', stopColumnDrag);
+  window.addEventListener('pointercancel', stopColumnDrag);
+}
+
+function handleColumnDragMove(event: PointerEvent): void {
+  const side = draggingSide.value;
+  if (side === null) {
+    return;
+  }
+  const delta = event.clientX - dragStartX;
+  if (side === 'left') {
+    columnWidths.value = [clampLeftColumn(dragStartWidth + delta), columnWidths.value[1]];
+  } else {
+    columnWidths.value = [columnWidths.value[0], clampRightColumn(dragStartWidth - delta)];
+  }
+}
+
+function stopColumnDrag(): void {
+  if (draggingSide.value === null) {
+    return;
+  }
+  draggingSide.value = null;
+  window.removeEventListener('pointermove', handleColumnDragMove);
+  window.removeEventListener('pointerup', stopColumnDrag);
+  window.removeEventListener('pointercancel', stopColumnDrag);
+  schedulePersist();
+}
+
+/** 键盘调整：左栏 → 宽度同向变化；右栏 → 箭头向中栏方向加宽。 */
+function nudgeColumn(side: 'left' | 'right', deltaPx: number): void {
+  if (side === 'left') {
+    columnWidths.value = [
+      clampLeftColumn(columnWidths.value[0] + deltaPx),
+      columnWidths.value[1],
+    ];
+  } else {
+    columnWidths.value = [
+      columnWidths.value[0],
+      clampRightColumn(columnWidths.value[1] - deltaPx),
+    ];
+  }
+  schedulePersist();
+}
+
+function handleColumnKeydown(side: 'left' | 'right', event: KeyboardEvent): void {
+  if (event.key === 'ArrowLeft') {
+    event.preventDefault();
+    nudgeColumn(side, -COLUMN_WIDTH_STEP_PX);
+  } else if (event.key === 'ArrowRight') {
+    event.preventDefault();
+    nudgeColumn(side, COLUMN_WIDTH_STEP_PX);
+  }
+}
+
+function resetColumnWidths(): void {
+  columnWidths.value = [DEFAULT_COLUMN_WIDTHS[0], DEFAULT_COLUMN_WIDTHS[1]];
+  schedulePersist();
+}
+
+function toggleLeftPanel(): void {
+  leftPanelVisible.value = !leftPanelVisible.value;
+}
+
+function toggleRightPanel(): void {
+  if (isCompact.value) {
+    drawerOpen.value = !drawerOpen.value;
+    return;
+  }
+  rightPanelVisible.value = !rightPanelVisible.value;
+}
+
+function closeDrawer(): void {
+  drawerOpen.value = false;
+}
+
+function handleCompactChange(event: MediaQueryListEvent): void {
+  isCompact.value = event.matches;
+  drawerOpen.value = false;
+}
+
+/** Esc：关闭抽屉/浮层，并把焦点从输入框移开（不阻塞调试）。 */
+function handleGlobalKeydown(event: KeyboardEvent): void {
+  if (event.key !== 'Escape') {
+    return;
+  }
+  if (drawerOpen.value) {
+    drawerOpen.value = false;
+  }
+  const active = document.activeElement;
+  if (active instanceof HTMLElement) {
+    active.blur();
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -903,6 +1092,11 @@ async function registerEvents(): Promise<void> {
 }
 
 onMounted(async () => {
+  compactMedia = window.matchMedia(`(max-width: ${COMPACT_BREAKPOINT_PX - 1}px)`);
+  isCompact.value = compactMedia.matches;
+  compactMedia.addEventListener('change', handleCompactChange);
+  window.addEventListener('keydown', handleGlobalKeydown);
+
   dataChannel = createDataChannel(handleFrame);
   try {
     await attachDataChannel(dataChannel);
@@ -945,6 +1139,9 @@ onUnmounted(() => {
     unlisten();
   }
   unlistenFns.length = 0;
+  compactMedia?.removeEventListener('change', handleCompactChange);
+  compactMedia = null;
+  window.removeEventListener('keydown', handleGlobalKeydown);
   if (flushTimer !== null) {
     window.clearTimeout(flushTimer);
     flushTimer = null;
@@ -962,7 +1159,7 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div class="app-shell">
+  <div class="app-shell" :class="{ 'is-resizing': draggingSide !== null }">
     <header class="toolbar">
       <div class="brand">
         <span class="brand-name">CommBridge</span>
@@ -993,15 +1190,34 @@ onUnmounted(() => {
         HEX 偏移
       </label>
       <span class="divider" />
+      <label class="toolbar-item">
+        字号
+        <select :value="fontSizePx" aria-label="数据区字号" @change="handleFontSizeChange">
+          <option v-for="size in FONT_SIZE_OPTIONS" :key="size" :value="size">{{ size }}px</option>
+        </select>
+      </label>
       <button class="ghost small" @click="toggleTheme">
         {{ theme === 'dark' ? '☾ 深色' : '☀ 浅色' }}
       </button>
       <button
         class="ghost small"
-        :class="{ active: rightPanelVisible }"
-        @click="rightPanelVisible = !rightPanelVisible"
+        :class="{ active: leftPanelVisible }"
+        :aria-pressed="leftPanelVisible"
+        aria-label="显示或隐藏左栏"
+        title="显示/隐藏左栏"
+        @click="toggleLeftPanel"
       >
-        右栏
+        左栏
+      </button>
+      <button
+        class="ghost small"
+        :class="{ active: effectiveRightVisible }"
+        :aria-pressed="effectiveRightVisible"
+        :aria-label="isCompact ? '打开或关闭右栏抽屉' : '显示或隐藏右栏'"
+        :title="isCompact ? '右栏抽屉（窄窗口）' : '显示/隐藏右栏'"
+        @click="toggleRightPanel"
+      >
+        {{ isCompact ? '右栏抽屉' : '右栏' }}
       </button>
       <span class="spacer" />
       <span
@@ -1014,8 +1230,8 @@ onUnmounted(() => {
       </span>
     </header>
 
-    <main class="workspace" :class="{ 'right-collapsed': !rightPanelVisible }">
-      <aside class="left-panel">
+    <main class="workspace" :class="workspaceClass" :style="workspaceStyle">
+      <aside v-if="leftPanelVisible" class="left-panel" aria-label="通道配置与日志">
         <TransportConfigPanel
           :kind="transportKind"
           :draft="draft"
@@ -1066,15 +1282,32 @@ onUnmounted(() => {
           <p v-if="noticeMessage" class="notice">{{ noticeMessage }}</p>
           <p v-if="configPath" class="config-path" :title="configPath">配置：{{ configPath }}</p>
           <p v-if="!persistenceEnabled" class="notice">配置目录不可写，本次仅内存保存</p>
-          <p class="hint">阶段 4：日志、发送历史、缓冲上限已接入。</p>
+          <p class="hint">阶段 5：三栏拖拽、虚拟滚动、响应式布局已完善。</p>
         </div>
       </aside>
+
+      <div
+        v-if="leftPanelVisible"
+        class="column-resizer"
+        role="separator"
+        aria-orientation="vertical"
+        aria-label="调整左栏宽度"
+        :aria-valuenow="columnWidths[0]"
+        :aria-valuemin="LEFT_COLUMN_MIN_PX"
+        :aria-valuemax="LEFT_COLUMN_MAX_PX"
+        tabindex="0"
+        :title="`拖拽调整左栏宽度（当前 ${columnWidths[0]}px，双击恢复默认 ${DEFAULT_COLUMN_WIDTHS[0]}px）`"
+        @pointerdown="startColumnDrag('left', $event)"
+        @keydown="handleColumnKeydown('left', $event)"
+        @dblclick="resetColumnWidths"
+      />
 
       <section class="center-panel">
         <ReceivePanel
           :blocks="blocks"
           :has-overflow="hasOverflow"
           :state="channelState"
+          :font-size-px="fontSizePx"
           @clear="handleClear"
           @dismiss-overflow="hasOverflow = false"
         />
@@ -1098,7 +1331,32 @@ onUnmounted(() => {
         />
       </section>
 
-      <aside v-show="rightPanelVisible" class="right-panel">
+      <div
+        v-if="!isCompact && effectiveRightVisible"
+        class="column-resizer"
+        role="separator"
+        aria-orientation="vertical"
+        aria-label="调整右栏宽度"
+        :aria-valuenow="columnWidths[1]"
+        :aria-valuemin="RIGHT_COLUMN_MIN_PX"
+        :aria-valuemax="RIGHT_COLUMN_MAX_PX"
+        tabindex="0"
+        :title="`拖拽调整右栏宽度（当前 ${columnWidths[1]}px，双击恢复默认 ${DEFAULT_COLUMN_WIDTHS[1]}px）`"
+        @pointerdown="startColumnDrag('right', $event)"
+        @keydown="handleColumnKeydown('right', $event)"
+        @dblclick="resetColumnWidths"
+      />
+
+      <aside
+        v-show="effectiveRightVisible"
+        class="right-panel"
+        :class="{ 'is-drawer': isCompact }"
+        :aria-label="isCompact ? '右栏抽屉' : '右栏'"
+      >
+        <div v-if="isCompact" class="drawer-head">
+          <span class="drawer-title">右栏</span>
+          <button class="ghost small" aria-label="关闭右栏抽屉" @click="closeDrawer">关闭</button>
+        </div>
         <ForwardPanel
           v-if="forwardPanelVisible"
           :state="forwardState"
@@ -1133,6 +1391,13 @@ onUnmounted(() => {
           @clear="handleHistoryClear"
         />
       </aside>
+
+      <div
+        v-if="isCompact && drawerOpen"
+        class="drawer-mask"
+        aria-hidden="true"
+        @click="closeDrawer"
+      />
     </main>
 
     <StatusBar
@@ -1157,6 +1422,16 @@ onUnmounted(() => {
   height: 100%;
   min-width: 0;
   overflow: hidden;
+}
+
+/* 拖拽宽度期间禁止选中文本、全局列宽光标。 */
+.app-shell.is-resizing {
+  cursor: col-resize;
+  user-select: none;
+}
+
+.app-shell.is-resizing * {
+  cursor: col-resize !important;
 }
 
 .toolbar {
@@ -1254,13 +1529,61 @@ onUnmounted(() => {
 
 .workspace {
   display: grid;
-  grid-template-columns: 264px minmax(0, 1fr) 288px;
+  grid-template-columns: var(--left-width) 4px minmax(0, 1fr) 4px var(--right-width);
   flex: 1;
   min-height: 0;
+  min-width: 0;
 }
 
+/* 左栏收起：中心 + 右栏手柄 + 右栏。 */
+.workspace.left-collapsed {
+  grid-template-columns: minmax(0, 1fr) 4px var(--right-width);
+}
+
+/* 右栏收起：左栏 + 左栏手柄 + 中心。 */
 .workspace.right-collapsed {
-  grid-template-columns: 264px minmax(0, 1fr);
+  grid-template-columns: var(--left-width) 4px minmax(0, 1fr);
+}
+
+.workspace.left-collapsed.right-collapsed {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+/* 窄窗口：右栏以 fixed 抽屉展示（不在网格内），仅左栏/中心参与网格。 */
+.workspace.compact {
+  grid-template-columns: var(--left-width) 4px minmax(0, 1fr);
+}
+
+.workspace.compact.left-collapsed {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+/* 4px 拖拽手柄：hover/focus 高亮，键盘可操作。 */
+.column-resizer {
+  position: relative;
+  width: 4px;
+  cursor: col-resize;
+  touch-action: none;
+  outline: none;
+}
+
+.column-resizer::before {
+  content: "";
+  position: absolute;
+  inset: 0 1px;
+  background: var(--color-border-strong);
+  opacity: 0.8;
+}
+
+.column-resizer:hover::before,
+.column-resizer:focus-visible::before {
+  background: var(--color-accent);
+  opacity: 1;
+}
+
+.column-resizer:focus-visible {
+  outline: 1px solid var(--color-accent);
+  outline-offset: -1px;
 }
 
 .left-panel {
@@ -1330,13 +1653,40 @@ onUnmounted(() => {
   font-size: var(--font-size-small);
 }
 
-@media (max-width: 1180px) {
-  .workspace {
-    grid-template-columns: 248px minmax(0, 1fr) 264px;
-  }
+/* 窄窗口右栏抽屉：浮层覆盖，遮罩点击/Esc 关闭。 */
+.right-panel.is-drawer {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 40;
+  width: min(360px, 88vw);
+  border-left: 1px solid var(--color-border);
+  box-shadow: -8px 0 24px rgba(0, 0, 0, 0.35);
+}
 
-  .workspace.right-collapsed {
-    grid-template-columns: 248px minmax(0, 1fr);
-  }
+.right-panel.is-drawer .history-panel {
+  min-height: 0;
+}
+
+.drawer-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-bottom: var(--space-1);
+  border-bottom: 1px solid var(--color-border);
+}
+
+.drawer-title {
+  color: var(--color-text-muted);
+  font-size: var(--font-size-small);
+  font-weight: 600;
+}
+
+.drawer-mask {
+  position: fixed;
+  inset: 0;
+  z-index: 39;
+  background: var(--color-mask);
 }
 </style>
