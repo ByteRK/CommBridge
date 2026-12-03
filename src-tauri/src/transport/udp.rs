@@ -198,7 +198,8 @@ mod tests {
 
     use super::UdpTransport;
     use crate::transport::config::{TransportConfig, UdpConfig};
-    use crate::transport::{EventSink, SendTarget, TaggedEvent, Transport, TransportEvent};
+    use crate::transport::test_support::wait_for;
+    use crate::transport::{EventSink, SendTarget, Transport, TransportEvent};
     use crate::types::ChannelRole;
 
     const PORT_A: u16 = 39201;
@@ -255,24 +256,5 @@ mod tests {
             remote_host: "127.0.0.1".to_string(),
             remote_port,
         })
-    }
-
-    async fn wait_for(
-        receiver: &mut mpsc::Receiver<TaggedEvent>,
-        predicate: impl Fn(&TransportEvent) -> bool,
-    ) -> bool {
-        let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
-        while tokio::time::Instant::now() < deadline {
-            match timeout(Duration::from_millis(200), receiver.recv()).await {
-                Ok(Some(event)) => {
-                    if predicate(&event.event) {
-                        return true;
-                    }
-                }
-                Ok(None) => return false,
-                Err(_) => {}
-            }
-        }
-        false
     }
 }

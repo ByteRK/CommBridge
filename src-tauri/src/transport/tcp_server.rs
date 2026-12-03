@@ -7,43 +7,29 @@ use std::net::SocketAddr;
 use async_trait::async_trait;
 use bytes::Bytes;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::{TcpListener, TcpStream};
+use tokio::net::TcpStream;
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
-use crate::constants::{MAX_READ_CHUNK_BYTES, TRANSPORT_QUEUE_CAPACITY};
+use crate::constants::MAX_READ_CHUNK_BYTES;
 use crate::error::{ErrorCode, TransportError};
-use crate::types::{now_ms, ConnectionId, ConnectionState, Direction};
+use crate::types::{now_ms, ConnectionId, Direction};
 
-use super::config::{TcpServerConfig, TransportConfig};
-use super::{ConnectionInfo, EventSink, SendTarget, Transport, TransportEvent};
-
-enum ServerCommand {
-    Send { target: SendTarget, payload: Bytes },
-    Disconnect { connection_id: ConnectionId },
-}
-
-enum ConnectionCommand {
-    Send(Bytes),
-    Disconnect,
-}
-
-struct ActiveConnection {
-    writer: mpsc::Sender<ConnectionCommand>,
-}
+use super::config::TransportConfig;
+use super::server::{
+    connection_info, dispatch_disconnect, dispatch_send, shutdown_connections, ActiveConnection,
+    ConnectionCommand, ServerCommand, ServerCore,
+};
+use super::{EventSink, SendTarget, Transport, TransportEvent};
 
 pub struct TcpServerTransport {
-    command_tx: Option<mpsc::Sender<ServerCommand>>,
-    cancel: Option<CancellationToken>,
-    task: Option<tokio::task::JoinHandle<()>>,
+    core: ServerCore,
 }
 
 impl TcpServerTransport {
     pub fn new() -> Self {
         Self {
-            command_tx: None,
-            cancel: None,
-            task: None,
+            core: ServerCore::new(),
         }
     }
 }
@@ -61,92 +47,41 @@ impl Transport for TcpServerTransport {
                 "TCP 服务端传输收到非服务端配置",
             ));
         };
-        let listener = bind_listener(&server_config).await?;
+        let listener = self
+            .core
+            .bind(
+                &server_config.bind_address,
+                server_config.listen_port,
+                "监听",
+            )
+            .await?;
+        let (commands, cancel) = self.core.command_channel();
         let max_connections = server_config.max_connections;
-        let (command_tx, command_rx) = mpsc::channel(TRANSPORT_QUEUE_CAPACITY);
-        let cancel = CancellationToken::new();
-        let task_cancel = cancel.clone();
-        let task = tokio::spawn(run_server(
+        self.core.spawn(run_server(
             listener,
             events,
-            command_rx,
-            task_cancel,
+            commands,
+            cancel,
             max_connections,
         ));
-        self.command_tx = Some(command_tx);
-        self.cancel = Some(cancel);
-        self.task = Some(task);
         Ok(())
     }
 
     async fn send(&mut self, target: SendTarget, payload: Bytes) -> Result<(), TransportError> {
-        let sender = self
-            .command_tx
-            .as_ref()
-            .ok_or_else(|| TransportError::new(ErrorCode::ChannelNotOpen, "TCP 服务端尚未打开"))?;
-        sender
-            .try_send(ServerCommand::Send { target, payload })
-            .map_err(|error| {
-                TransportError::new(
-                    ErrorCode::SendQueueFull,
-                    format!("TCP 服务端发送队列不可用: {error}"),
-                )
-            })
+        self.core.send(target, payload, "TCP 服务端")
     }
 
     async fn disconnect(&mut self, connection_id: ConnectionId) -> Result<(), TransportError> {
-        let sender = self
-            .command_tx
-            .as_ref()
-            .ok_or_else(|| TransportError::new(ErrorCode::ChannelNotOpen, "TCP 服务端尚未打开"))?;
-        sender
-            .try_send(ServerCommand::Disconnect { connection_id })
-            .map_err(|error| {
-                TransportError::new(
-                    ErrorCode::SendQueueFull,
-                    format!("TCP 服务端断开队列不可用: {error}"),
-                )
-            })
+        self.core.disconnect(connection_id, "TCP 服务端")
     }
 
     async fn close(&mut self) -> Result<(), TransportError> {
-        if let Some(cancel) = self.cancel.take() {
-            cancel.cancel();
-        }
-        self.command_tx = None;
-        if let Some(task) = self.task.take() {
-            task.await.map_err(|error| {
-                TransportError::new(
-                    ErrorCode::Internal,
-                    format!("等待 TCP 服务端任务失败: {error}"),
-                )
-            })?;
-        }
-        Ok(())
+        self.core.close("TCP 服务端").await
     }
 }
 
-async fn bind_listener(config: &TcpServerConfig) -> Result<TcpListener, TransportError> {
-    TcpListener::bind((config.bind_address.as_str(), config.listen_port))
-        .await
-        .map_err(|error| {
-            let code = if error.kind() == std::io::ErrorKind::AddrInUse {
-                ErrorCode::TcpPortInUse
-            } else {
-                ErrorCode::Internal
-            };
-            TransportError::new(
-                code,
-                format!(
-                    "监听 {}:{} 失败: {error}",
-                    config.bind_address, config.listen_port
-                ),
-            )
-        })
-}
-
 async fn run_server(
-    listener: TcpListener,
+    listener: tokio::net::TcpListener,
     events: EventSink,
     mut commands: mpsc::Receiver<ServerCommand>,
     cancel: CancellationToken,
@@ -178,10 +113,10 @@ async fn run_server(
                         } else {
                             let id = next_id;
                             next_id = next_id.wrapping_add(1).max(1);
-                            let (writer, writer_rx) = mpsc::channel(TRANSPORT_QUEUE_CAPACITY);
-                            active.insert(id, ActiveConnection { writer });
+                            let (connection, writer_rx) = ActiveConnection::new();
+                            active.insert(id, connection);
                             events.send(TransportEvent::ConnectionOpened {
-                                info: connection_info(id, peer),
+                                info: connection_info(id, peer.to_string()),
                             }).await;
                             spawn_connection(
                                 stream,
@@ -207,7 +142,14 @@ async fn run_server(
             command = commands.recv() => {
                 match command {
                     Some(ServerCommand::Send { target, payload }) => {
-                        dispatch_send(&active, target, payload, &events).await;
+                        dispatch_send(
+                            &active,
+                            target,
+                            payload,
+                            &events,
+                            "当前没有已连接的客户端",
+                        )
+                        .await;
                     }
                     Some(ServerCommand::Disconnect { connection_id }) => {
                         dispatch_disconnect(&active, connection_id, &events).await;
@@ -222,24 +164,12 @@ async fn run_server(
         }
     }
 
-    for connection in active.values() {
-        let _ = connection.writer.try_send(ConnectionCommand::Disconnect);
-    }
+    shutdown_connections(&active);
     events
         .send(TransportEvent::Closed {
             reason: "TCP 服务端停止".to_string(),
         })
         .await;
-}
-
-fn connection_info(id: ConnectionId, peer: SocketAddr) -> ConnectionInfo {
-    ConnectionInfo {
-        id,
-        label: peer.to_string(),
-        state: ConnectionState::Connected,
-        rx_bytes: 0,
-        tx_bytes: 0,
-    }
 }
 
 fn spawn_connection(
@@ -254,75 +184,6 @@ fn spawn_connection(
     tokio::spawn(async move {
         connection_loop(stream, id, peer, commands, events, cancel, done).await;
     });
-}
-
-/// `Active` and `Broadcast` both target every connected client now that a
-/// normal TCP server accepts multiple devices.
-async fn dispatch_send(
-    active: &HashMap<ConnectionId, ActiveConnection>,
-    target: SendTarget,
-    payload: Bytes,
-    events: &EventSink,
-) {
-    let connection_ids: Vec<ConnectionId> = match target {
-        SendTarget::Broadcast | SendTarget::Active => active.keys().copied().collect(),
-        SendTarget::Connection(id) => {
-            if active.contains_key(&id) {
-                vec![id]
-            } else {
-                Vec::new()
-            }
-        }
-    };
-    if connection_ids.is_empty() {
-        let message = match target {
-            SendTarget::Connection(id) => format!("连接 {id} 不存在或已断开"),
-            _ => "当前没有已连接的客户端".to_string(),
-        };
-        events
-            .send(TransportEvent::Error {
-                error: TransportError::new(ErrorCode::ConnectionNotFound, message),
-            })
-            .await;
-        return;
-    }
-    for connection_id in connection_ids {
-        let Some(connection) = active.get(&connection_id) else {
-            continue;
-        };
-        if let Err(error) = connection
-            .writer
-            .try_send(ConnectionCommand::Send(payload.clone()))
-        {
-            events
-                .send(TransportEvent::Error {
-                    error: TransportError::new(
-                        ErrorCode::SendQueueFull,
-                        format!("客户端发送队列不可用: {error}"),
-                    ),
-                })
-                .await;
-        }
-    }
-}
-
-async fn dispatch_disconnect(
-    active: &HashMap<ConnectionId, ActiveConnection>,
-    connection_id: ConnectionId,
-    events: &EventSink,
-) {
-    let Some(connection) = active.get(&connection_id) else {
-        events
-            .send(TransportEvent::Error {
-                error: TransportError::new(
-                    ErrorCode::ConnectionNotFound,
-                    format!("连接 {connection_id} 不存在或已断开"),
-                ),
-            })
-            .await;
-        return;
-    };
-    let _ = connection.writer.try_send(ConnectionCommand::Disconnect);
 }
 
 async fn connection_loop(
@@ -414,7 +275,8 @@ mod tests {
         ReconnectConfig, TcpClientConfig, TcpServerConfig, TransportConfig,
     };
     use crate::transport::tcp_client::TcpClientTransport;
-    use crate::transport::{EventSink, SendTarget, TaggedEvent, Transport, TransportEvent};
+    use crate::transport::test_support::{wait_for, wait_for_connection};
+    use crate::transport::{EventSink, SendTarget, Transport, TransportEvent};
     use crate::types::ChannelRole;
 
     const TEST_PORT: u16 = 39123;
@@ -591,42 +453,5 @@ mod tests {
         let _ = first.close().await;
         let _ = second.shutdown().await;
         let _ = server.close().await;
-    }
-
-    async fn wait_for_connection(
-        receiver: &mut mpsc::Receiver<TaggedEvent>,
-    ) -> crate::transport::ConnectionInfo {
-        let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
-        while tokio::time::Instant::now() < deadline {
-            match timeout(Duration::from_millis(200), receiver.recv()).await {
-                Ok(Some(event)) => {
-                    if let TransportEvent::ConnectionOpened { info } = event.event {
-                        return info;
-                    }
-                }
-                Ok(None) => break,
-                Err(_) => {}
-            }
-        }
-        panic!("connection opened event not received");
-    }
-
-    async fn wait_for(
-        receiver: &mut mpsc::Receiver<TaggedEvent>,
-        predicate: impl Fn(&TransportEvent) -> bool,
-    ) -> bool {
-        let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
-        while tokio::time::Instant::now() < deadline {
-            match timeout(Duration::from_millis(200), receiver.recv()).await {
-                Ok(Some(event)) => {
-                    if predicate(&event.event) {
-                        return true;
-                    }
-                }
-                Ok(None) => return false,
-                Err(_) => {}
-            }
-        }
-        false
     }
 }

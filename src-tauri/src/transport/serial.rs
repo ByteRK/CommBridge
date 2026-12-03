@@ -1,8 +1,10 @@
-//! Serial transport backed by one blocking I/O thread. The thread owns the
-//! `SerialPort`; reads and writes are serialized there, so no async task ever
-//! blocks on serial I/O.
+//! Serial transport backed by one blocking reader thread and one writer thread.
+//! Both share the port through `SerialPort::try_clone`, so a slow or
+//! flow-controlled write can never stall the receive path (and vice versa).
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc as std_mpsc;
+use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -13,7 +15,9 @@ use serialport::{
 };
 use tokio_util::sync::CancellationToken;
 
-use crate::constants::{MAX_READ_CHUNK_BYTES, SERIAL_READ_TIMEOUT_MS, TRANSPORT_QUEUE_CAPACITY};
+use crate::constants::{
+    MAX_READ_CHUNK_BYTES, SERIAL_READ_TIMEOUT_MS, SERIAL_WRITE_POLL_MS, TRANSPORT_QUEUE_CAPACITY,
+};
 use crate::error::{ErrorCode, TransportError};
 use crate::types::{now_ms, Direction};
 
@@ -23,7 +27,8 @@ use super::{EventSink, SendTarget, Transport, TransportEvent};
 pub struct SerialTransport {
     writer_tx: Option<std_mpsc::SyncSender<Bytes>>,
     cancel: Option<CancellationToken>,
-    thread: Option<std::thread::JoinHandle<()>>,
+    reader: Option<std::thread::JoinHandle<()>>,
+    writer: Option<std::thread::JoinHandle<()>>,
 }
 
 impl SerialTransport {
@@ -31,7 +36,8 @@ impl SerialTransport {
         Self {
             writer_tx: None,
             cancel: None,
-            thread: None,
+            reader: None,
+            writer: None,
         }
     }
 }
@@ -50,21 +56,52 @@ impl Transport for SerialTransport {
             ));
         };
         let port = build_serial_port(&serial_config)?;
+        let writer_port = port.try_clone().map_err(|error| {
+            TransportError::new(
+                ErrorCode::Internal,
+                format!("复制串口 {} 句柄失败: {error}", serial_config.port_name),
+            )
+        })?;
+
         let (writer_tx, writer_rx) = std_mpsc::sync_channel(TRANSPORT_QUEUE_CAPACITY);
         let cancel = CancellationToken::new();
-        let thread_cancel = cancel.clone();
-        let thread_events = events.clone();
-        let thread_name = format!("commbridge-serial-{}", serial_config.port_name);
-        let thread = std::thread::Builder::new()
-            .name(thread_name)
-            .spawn(move || serial_loop(port, writer_rx, thread_events, thread_cancel))
+        let failed = Arc::new(AtomicBool::new(false));
+
+        let reader_cancel = cancel.clone();
+        let reader_events = events.clone();
+        let reader_failed = failed.clone();
+        let reader_name = format!("commbridge-serial-rx-{}", serial_config.port_name);
+        let reader = std::thread::Builder::new()
+            .name(reader_name)
+            .spawn(move || serial_read_loop(port, reader_events, reader_cancel, reader_failed))
             .map_err(|error| {
-                TransportError::new(ErrorCode::Internal, format!("启动串口线程失败: {error}"))
+                TransportError::new(
+                    ErrorCode::Internal,
+                    format!("启动串口读取线程失败: {error}"),
+                )
             })?;
+
+        let writer_cancel = cancel.clone();
+        let writer_name = format!("commbridge-serial-tx-{}", serial_config.port_name);
+        let writer = match std::thread::Builder::new()
+            .name(writer_name)
+            .spawn(move || serial_write_loop(writer_port, writer_rx, events, writer_cancel, failed))
+        {
+            Ok(writer) => writer,
+            Err(error) => {
+                cancel.cancel();
+                let _ = reader.join();
+                return Err(TransportError::new(
+                    ErrorCode::Internal,
+                    format!("启动串口写入线程失败: {error}"),
+                ));
+            }
+        };
 
         self.writer_tx = Some(writer_tx);
         self.cancel = Some(cancel);
-        self.thread = Some(thread);
+        self.reader = Some(reader);
+        self.writer = Some(writer);
         Ok(())
     }
 
@@ -85,16 +122,22 @@ impl Transport for SerialTransport {
         if let Some(cancel) = self.cancel.take() {
             cancel.cancel();
         }
+        // Dropping the sender lets the writer finish its poll and exit.
         self.writer_tx = None;
-        if let Some(thread) = self.thread.take() {
-            tokio::task::spawn_blocking(move || {
-                let _ = thread.join();
-            })
-            .await
-            .map_err(|error| {
-                TransportError::new(ErrorCode::Internal, format!("等待串口线程失败: {error}"))
-            })?;
-        }
+        let reader = self.reader.take();
+        let writer = self.writer.take();
+        tokio::task::spawn_blocking(move || {
+            if let Some(reader) = reader {
+                let _ = reader.join();
+            }
+            if let Some(writer) = writer {
+                let _ = writer.join();
+            }
+        })
+        .await
+        .map_err(|error| {
+            TransportError::new(ErrorCode::Internal, format!("等待串口线程失败: {error}"))
+        })?;
         Ok(())
     }
 }
@@ -142,11 +185,11 @@ fn build_serial_port(config: &SerialConfig) -> Result<Box<dyn SerialPort>, Trans
         })
 }
 
-fn serial_loop(
+fn serial_read_loop(
     mut port: Box<dyn SerialPort>,
-    writer_rx: std_mpsc::Receiver<Bytes>,
     events: EventSink,
     cancel: CancellationToken,
+    failed: Arc<AtomicBool>,
 ) {
     events.blocking_send(TransportEvent::Opened);
     let mut buffer = vec![0_u8; MAX_READ_CHUNK_BYTES];
@@ -155,24 +198,10 @@ fn serial_loop(
         if cancel.is_cancelled() {
             break;
         }
-        while let Ok(payload) = writer_rx.try_recv() {
-            if let Err(error) = port.write_all(&payload) {
-                events.blocking_send(TransportEvent::Error {
-                    error: TransportError::new(
-                        ErrorCode::Internal,
-                        format!("串口写入失败: {error}"),
-                    ),
-                });
-                events.blocking_send(TransportEvent::Closed {
-                    reason: "串口写入失败".to_string(),
-                });
-                return;
-            }
-            let _ = port.flush();
-        }
-
         match port.read(&mut buffer) {
-            Ok(0) => {}
+            // A zero-byte read must not spin the CPU; some drivers report it
+            // while the line is idle or the peer has gone away.
+            Ok(0) => std::thread::sleep(Duration::from_millis(1)),
             Ok(count) => {
                 let bytes = Bytes::copy_from_slice(&buffer[..count]);
                 events.blocking_send(TransportEvent::Data {
@@ -198,9 +227,48 @@ fn serial_loop(
         }
     }
 
-    events.blocking_send(TransportEvent::Closed {
-        reason: "串口关闭".to_string(),
-    });
+    // The writer reports its own failure; do not also emit a second Closed.
+    if !failed.load(Ordering::SeqCst) {
+        events.blocking_send(TransportEvent::Closed {
+            reason: "串口关闭".to_string(),
+        });
+    }
+}
+
+fn serial_write_loop(
+    mut port: Box<dyn SerialPort>,
+    writer_rx: std_mpsc::Receiver<Bytes>,
+    events: EventSink,
+    cancel: CancellationToken,
+    failed: Arc<AtomicBool>,
+) {
+    loop {
+        match writer_rx.recv_timeout(Duration::from_millis(SERIAL_WRITE_POLL_MS)) {
+            Ok(payload) => {
+                if let Err(error) = port.write_all(&payload) {
+                    failed.store(true, Ordering::SeqCst);
+                    events.blocking_send(TransportEvent::Error {
+                        error: TransportError::new(
+                            ErrorCode::Internal,
+                            format!("串口写入失败: {error}"),
+                        ),
+                    });
+                    events.blocking_send(TransportEvent::Closed {
+                        reason: "串口写入失败".to_string(),
+                    });
+                    cancel.cancel();
+                    return;
+                }
+                let _ = port.flush();
+            }
+            Err(std_mpsc::RecvTimeoutError::Timeout) => {
+                if cancel.is_cancelled() {
+                    break;
+                }
+            }
+            Err(std_mpsc::RecvTimeoutError::Disconnected) => break,
+        }
+    }
 }
 
 #[cfg(test)]
@@ -213,7 +281,8 @@ mod tests {
 
     use super::SerialTransport;
     use crate::transport::config::{FlowControl, Parity, SerialConfig, StopBits, TransportConfig};
-    use crate::transport::{EventSink, SendTarget, TaggedEvent, Transport, TransportEvent};
+    use crate::transport::test_support::wait_for;
+    use crate::transport::{EventSink, SendTarget, Transport, TransportEvent};
     use crate::types::ChannelRole;
 
     #[tokio::test]
@@ -270,24 +339,5 @@ mod tests {
             parity: Parity::None,
             flow_control: FlowControl::None,
         })
-    }
-
-    async fn wait_for(
-        receiver: &mut mpsc::Receiver<TaggedEvent>,
-        predicate: impl Fn(&TransportEvent) -> bool,
-    ) -> bool {
-        let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
-        while tokio::time::Instant::now() < deadline {
-            match timeout(Duration::from_millis(200), receiver.recv()).await {
-                Ok(Some(event)) => {
-                    if predicate(&event.event) {
-                        return true;
-                    }
-                }
-                Ok(None) => return false,
-                Err(_) => {}
-            }
-        }
-        false
     }
 }

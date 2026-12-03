@@ -31,6 +31,9 @@ pub const MANAGER_EVENT_CAPACITY: usize = 1024;
 pub const TRANSPORT_QUEUE_CAPACITY: usize = 64;
 
 pub const SERIAL_READ_TIMEOUT_MS: u64 = 10;
+/// How long the serial writer waits for the next queued frame before checking
+/// for cancellation on an idle link.
+pub const SERIAL_WRITE_POLL_MS: u64 = 50;
 pub const TCP_CONNECT_TIMEOUT_MS: u64 = 5000;
 pub const WS_CONNECT_TIMEOUT_MS: u64 = 8000;
 pub const WS_DEFAULT_PING_INTERVAL_MS: u64 = 15000;

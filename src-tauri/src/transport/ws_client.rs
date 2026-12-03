@@ -19,10 +19,12 @@ use crate::constants::{
     WS_DEFAULT_PING_INTERVAL_MS, WS_DEFAULT_PONG_TIMEOUT_MS,
 };
 use crate::error::{ErrorCode, TransportError};
-use crate::types::{now_ms, Direction};
 
 use super::config::{TransportConfig, WsClientConfig};
-use super::{EventSink, SendTarget, Transport, TransportEvent};
+use super::reconnect::{sleep_or_cancel, Backoff};
+use super::{
+    emit_stream_data, emit_transport_error, EventSink, SendTarget, Transport, TransportEvent,
+};
 
 type WsStream = WebSocketStream<MaybeTlsStream<TcpStream>>;
 
@@ -113,8 +115,7 @@ async fn run_client(
     mut commands: mpsc::Receiver<ClientCommand>,
     cancel: CancellationToken,
 ) {
-    let mut delay_ms = config.reconnect.initial_delay_ms.max(100);
-    let max_delay_ms = config.reconnect.max_delay_ms.max(delay_ms);
+    let mut backoff = Backoff::new(&config.reconnect);
 
     loop {
         if cancel.is_cancelled() {
@@ -168,12 +169,9 @@ async fn run_client(
         if !config.reconnect.enabled || cancel.is_cancelled() {
             break;
         }
-        let sleep = tokio::time::sleep(Duration::from_millis(delay_ms));
-        tokio::select! {
-            _ = sleep => {}
-            _ = cancel.cancelled() => break,
+        if !sleep_or_cancel(backoff.take_delay_ms(), &cancel).await {
+            break;
         }
-        delay_ms = delay_ms.saturating_mul(2).min(max_delay_ms);
     }
 
     events
@@ -242,16 +240,16 @@ async fn run_connected(
                     Some(Ok(Message::Binary(bytes))) => {
                         buffer.clear();
                         buffer.extend_from_slice(&bytes);
-                        emit_data(events, &mut buffer).await;
+                        emit_stream_data(events, 0, &mut buffer).await;
                     }
                     Some(Ok(Message::Text(text))) => {
                         buffer.clear();
                         buffer.extend_from_slice(text.as_bytes());
-                        emit_data(events, &mut buffer).await;
+                        emit_stream_data(events, 0, &mut buffer).await;
                     }
                     Some(Ok(Message::Ping(payload))) => {
                         if let Err(error) = sink.send(Message::Pong(payload)).await {
-                            emit_error(events, format!("WebSocket 回 Pong 失败: {error}")).await;
+                            emit_transport_error(events, format!("WebSocket 回 Pong 失败: {error}")).await;
                             break;
                         }
                     }
@@ -259,7 +257,7 @@ async fn run_connected(
                     Some(Ok(Message::Close(_))) => break,
                     Some(Ok(_)) => {}
                     Some(Err(error)) => {
-                        emit_error(events, format!("WebSocket 读取失败: {error}")).await;
+                        emit_transport_error(events, format!("WebSocket 读取失败: {error}")).await;
                         break;
                     }
                     None => break,
@@ -269,7 +267,7 @@ async fn run_connected(
                 match command {
                     Some(ClientCommand::Send(payload)) => {
                         if let Err(error) = sink.send(Message::Binary(payload.to_vec())).await {
-                            emit_error(events, format!("WebSocket 发送失败: {error}")).await;
+                            emit_transport_error(events, format!("WebSocket 发送失败: {error}")).await;
                             break;
                         }
                     }
@@ -279,12 +277,12 @@ async fn run_connected(
             _ = ping_tick(&mut ping_timer) => {
                 if let Some(since) = awaiting_pong_since {
                     if since.elapsed() >= Duration::from_millis(pong_timeout_ms) {
-                        emit_error(events, "WebSocket 心跳超时，未收到 Pong".to_string()).await;
+                        emit_transport_error(events, "WebSocket 心跳超时，未收到 Pong".to_string()).await;
                         break;
                     }
                 } else {
                     if let Err(error) = sink.send(Message::Ping(Vec::new())).await {
-                        emit_error(events, format!("WebSocket 发送 Ping 失败: {error}")).await;
+                        emit_transport_error(events, format!("WebSocket 发送 Ping 失败: {error}")).await;
                         break;
                     }
                     awaiting_pong_since = Some(std::time::Instant::now());
@@ -299,28 +297,6 @@ async fn ping_tick(timer: &mut tokio::time::Interval) {
     timer.tick().await;
 }
 
-async fn emit_data(events: &EventSink, buffer: &mut Vec<u8>) {
-    if buffer.is_empty() {
-        return;
-    }
-    events
-        .send(TransportEvent::Data {
-            connection_id: 0,
-            direction: Direction::Rx,
-            bytes: Bytes::from(std::mem::take(buffer)),
-            received_at_ms: now_ms(),
-        })
-        .await;
-}
-
-async fn emit_error(events: &EventSink, message: String) {
-    events
-        .send(TransportEvent::Error {
-            error: TransportError::new(ErrorCode::Internal, message),
-        })
-        .await;
-}
-
 #[cfg(test)]
 mod tests {
     use std::time::Duration;
@@ -333,8 +309,9 @@ mod tests {
     use crate::transport::config::{
         ReconnectConfig, TransportConfig, WsClientConfig, WsServerConfig,
     };
+    use crate::transport::test_support::{wait_for, wait_for_connection};
     use crate::transport::ws_server::WsServerTransport;
-    use crate::transport::{EventSink, SendTarget, TaggedEvent, Transport, TransportEvent};
+    use crate::transport::{EventSink, SendTarget, Transport, TransportEvent};
     use crate::types::ChannelRole;
 
     const TEST_PORT: u16 = 39221;
@@ -494,42 +471,5 @@ mod tests {
                 max_delay_ms: 1000,
             },
         })
-    }
-
-    async fn wait_for_connection(
-        receiver: &mut mpsc::Receiver<TaggedEvent>,
-    ) -> crate::transport::ConnectionInfo {
-        let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
-        while tokio::time::Instant::now() < deadline {
-            match timeout(Duration::from_millis(200), receiver.recv()).await {
-                Ok(Some(event)) => {
-                    if let TransportEvent::ConnectionOpened { info } = event.event {
-                        return info;
-                    }
-                }
-                Ok(None) => break,
-                Err(_) => {}
-            }
-        }
-        panic!("connection opened event not received");
-    }
-
-    async fn wait_for(
-        receiver: &mut mpsc::Receiver<TaggedEvent>,
-        predicate: impl Fn(&TransportEvent) -> bool,
-    ) -> bool {
-        let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
-        while tokio::time::Instant::now() < deadline {
-            match timeout(Duration::from_millis(200), receiver.recv()).await {
-                Ok(Some(event)) => {
-                    if predicate(&event.event) {
-                        return true;
-                    }
-                }
-                Ok(None) => return false,
-                Err(_) => {}
-            }
-        }
-        false
     }
 }

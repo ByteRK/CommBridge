@@ -2,9 +2,13 @@
 //! pushes events into one manager channel.
 
 pub mod config;
+mod reconnect;
 pub mod serial;
+mod server;
 pub mod tcp_client;
 pub mod tcp_server;
+#[cfg(test)]
+mod test_support;
 pub mod udp;
 pub mod udp_broadcast;
 pub mod ws_client;
@@ -15,8 +19,8 @@ use bytes::Bytes;
 use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc;
 
-use crate::error::{AppError, TransportError};
-use crate::types::{ChannelRole, ConnectionId, ConnectionState, Direction};
+use crate::error::{AppError, ErrorCode, TransportError};
+use crate::types::{now_ms, ChannelRole, ConnectionId, ConnectionState, Direction};
 
 pub use config::{ForwardConfig, TransportConfig};
 
@@ -125,6 +129,35 @@ pub trait Transport: Send {
             "当前传输不支持断开指定连接",
         ))
     }
+}
+
+/// Emits one received chunk from a transport that buffers socket messages.
+/// An empty buffer is skipped so ping/pong traffic cannot fabricate data.
+pub(crate) async fn emit_stream_data(
+    events: &EventSink,
+    connection_id: ConnectionId,
+    buffer: &mut Vec<u8>,
+) {
+    if buffer.is_empty() {
+        return;
+    }
+    events
+        .send(TransportEvent::Data {
+            connection_id,
+            direction: Direction::Rx,
+            bytes: Bytes::from(std::mem::take(buffer)),
+            received_at_ms: now_ms(),
+        })
+        .await;
+}
+
+/// Reports a transport-level failure that has no dedicated error code.
+pub(crate) async fn emit_transport_error(events: &EventSink, message: String) {
+    events
+        .send(TransportEvent::Error {
+            error: TransportError::new(ErrorCode::Internal, message),
+        })
+        .await;
 }
 
 pub fn build_transport(kind: config::TransportKind) -> Result<Box<dyn Transport>, AppError> {

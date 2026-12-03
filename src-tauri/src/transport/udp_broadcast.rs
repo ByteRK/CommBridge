@@ -197,8 +197,9 @@ mod tests {
 
     use super::UdpBroadcastTransport;
     use crate::transport::config::{TransportConfig, UdpBroadcastConfig};
+    use crate::transport::test_support::wait_for;
     use crate::transport::udp::UdpTransport;
-    use crate::transport::{EventSink, SendTarget, TaggedEvent, Transport, TransportEvent};
+    use crate::transport::{EventSink, SendTarget, Transport, TransportEvent};
     use crate::types::ChannelRole;
 
     const BIND_PORT: u16 = 39211;
@@ -257,24 +258,5 @@ mod tests {
             .await
             .expect("close timeout")
             .expect("close listener");
-    }
-
-    async fn wait_for(
-        receiver: &mut mpsc::Receiver<TaggedEvent>,
-        predicate: impl Fn(&TransportEvent) -> bool,
-    ) -> bool {
-        let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
-        while tokio::time::Instant::now() < deadline {
-            match timeout(Duration::from_millis(200), receiver.recv()).await {
-                Ok(Some(event)) => {
-                    if predicate(&event.event) {
-                        return true;
-                    }
-                }
-                Ok(None) => return false,
-                Err(_) => {}
-            }
-        }
-        false
     }
 }

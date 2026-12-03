@@ -384,12 +384,12 @@ impl ChannelManager {
 
     /// Clears the UI and re-runs the active parser over all retained raw chunks,
     /// also refreshing each chunk's display sequence so later drop notices stay
-    /// consistent.
+    /// consistent. Frames are streamed out as they are produced: a full 64 MiB
+    /// buffer would otherwise be formatted twice and held in memory at once.
     pub(super) fn replay_all(&mut self) {
         self.flush_pending_rx();
         self.clear_utf8_tails();
         self.send_reset();
-        let mut frames = Vec::new();
         for role in [ChannelRole::Primary, ChannelRole::Forward] {
             let Some(chunks) = self.session_mut(role).map(|session| {
                 session.reset_parser();
@@ -427,7 +427,7 @@ impl ChannelManager {
                     } else {
                         self.next_display_seq()
                     };
-                    frames.push(DataFrame {
+                    self.send_frame(DataFrame {
                         kind: FrameKind::Entry,
                         role,
                         direction,
@@ -438,9 +438,6 @@ impl ChannelManager {
                     });
                 }
             }
-        }
-        for frame in frames {
-            self.send_frame(frame);
         }
         self.send_frame(DataFrame {
             kind: FrameKind::ReplayDone,

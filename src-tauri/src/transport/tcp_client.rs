@@ -14,6 +14,7 @@ use crate::error::{ErrorCode, TransportError};
 use crate::types::{now_ms, Direction};
 
 use super::config::{TcpClientConfig, TransportConfig};
+use super::reconnect::{sleep_or_cancel, Backoff};
 use super::{EventSink, SendTarget, Transport, TransportEvent};
 
 enum ClientCommand {
@@ -94,14 +95,13 @@ async fn run_client(
     mut commands: mpsc::Receiver<ClientCommand>,
     cancel: CancellationToken,
 ) {
-    let mut delay_ms = config.reconnect.initial_delay_ms.max(100);
-    let max_delay_ms = config.reconnect.max_delay_ms.max(delay_ms);
+    let mut backoff = Backoff::new(&config.reconnect);
+    let address = format!("{}:{}", config.remote_host, config.remote_port);
 
     loop {
         if cancel.is_cancelled() {
             break;
         }
-        let address = format!("{}:{}", config.remote_host, config.remote_port);
         let connect = tokio::time::timeout(
             Duration::from_millis(TCP_CONNECT_TIMEOUT_MS),
             TcpStream::connect(&address),
@@ -143,12 +143,9 @@ async fn run_client(
         if !config.reconnect.enabled || cancel.is_cancelled() {
             break;
         }
-        let sleep = tokio::time::sleep(Duration::from_millis(delay_ms));
-        tokio::select! {
-            _ = sleep => {}
-            _ = cancel.cancelled() => break,
+        if !sleep_or_cancel(backoff.take_delay_ms(), &cancel).await {
+            break;
         }
-        delay_ms = delay_ms.saturating_mul(2).min(max_delay_ms);
     }
 
     events
