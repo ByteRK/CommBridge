@@ -62,6 +62,8 @@ jobs:
             libwebkit2gtk-4.1-dev \
             libappindicator3-dev \
             librsvg2-dev \
+            libudev-dev \
+            pkg-config \
             patchelf \
             libfuse2
 
@@ -75,7 +77,7 @@ jobs:
         if: matrix.platform == 'windows-latest'
         shell: pwsh
         run: |
-          $version = "${{ github.ref_name }}"
+          $version = "${{ github.ref_name }}".TrimStart('v')
           $staging = "portable/CommBridge"
           New-Item -ItemType Directory -Force -Path $staging | Out-Null
           Copy-Item "src-tauri/target/release/CommBridge.exe" $staging
@@ -86,7 +88,7 @@ jobs:
       - name: Package app zip (macOS)
         if: startsWith(matrix.platform, 'macos')
         run: |
-          version="${{ github.ref_name }}"
+          version="${GITHUB_REF_NAME#v}"
           label="${{ matrix.label }}"
           bundle_dir=$(find src-tauri/target -type d -path "*release/bundle/macos" | head -n 1)
           ditto -c -k --keepParent "$bundle_dir/CommBridge.app" "CommBridge_${version}_${label}.app.zip"
