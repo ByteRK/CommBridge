@@ -1,7 +1,9 @@
 <script setup lang="ts">
 import { computed } from 'vue';
+import AppSelect from './AppSelect.vue';
+import type { SelectOption } from './select';
 import type { SerialPortInfo, TransportKind } from '../types/ipc';
-import type { ForwardTargetKind, TransportDraft } from '../types/transportDraft';
+import type { ForwardMode, ForwardTargetKind, TransportDraft } from '../types/transportDraft';
 import {
   TRANSPORT_KINDS,
   TRANSPORT_LABELS,
@@ -21,6 +23,49 @@ const emit = defineEmits<{
   (event: 'refresh-ports'): void;
 }>();
 
+type SerialStopBits = TransportDraft['serialStopBits'];
+type SerialParity = TransportDraft['serialParity'];
+type SerialFlowControl = TransportDraft['serialFlowControl'];
+
+// 下拉选项集中在这里定义，模板只负责绑定；value 保留原始类型供 v-model 使用。
+const transportOptions: SelectOption<TransportKind>[] = TRANSPORT_KINDS.map((kind) => ({
+  value: kind,
+  label: TRANSPORT_LABELS[kind],
+}));
+
+const dataBitOptions: SelectOption<number>[] = [5, 6, 7, 8].map((value) => ({
+  value,
+  label: String(value),
+}));
+
+const stopBitOptions: SelectOption<SerialStopBits>[] = [
+  { value: 'one', label: '1' },
+  { value: 'two', label: '2' },
+];
+
+const parityOptions: SelectOption<SerialParity>[] = [
+  { value: 'none', label: '无' },
+  { value: 'odd', label: '奇' },
+  { value: 'even', label: '偶' },
+];
+
+const flowControlOptions: SelectOption<SerialFlowControl>[] = [
+  { value: 'none', label: '无' },
+  { value: 'software', label: '软件' },
+  { value: 'hardware', label: '硬件' },
+];
+
+const forwardModeOptions: SelectOption<ForwardMode>[] = [
+  { value: 'off', label: '关闭' },
+  { value: 'directed', label: '定向转发（TCP 客户端 / 串口）' },
+  { value: 'server', label: '服务端透传（TCP 服务端）' },
+];
+
+const forwardTargetKindOptions: SelectOption<ForwardTargetKind>[] = [
+  { value: 'tcpClient', label: 'TCP 客户端' },
+  { value: 'serial', label: '串口' },
+];
+
 /** 当前值不在后端枚举结果里时补一个占位项，避免打开后下拉框显示为空。 */
 const knownPorts = computed<SerialPortInfo[]>(() => {
   const current = props.draft.serialPortName;
@@ -30,12 +75,27 @@ const knownPorts = computed<SerialPortInfo[]>(() => {
   return [{ portName: current, portType: '未检测到', vid: null, pid: null }, ...props.serialPorts];
 });
 
-function handleKindChange(event: Event): void {
-  const value = (event.target as HTMLSelectElement).value as TransportKind;
+function handleKindChange(value: TransportKind): void {
   if (value !== props.kind) {
     emit('kind-change', value);
   }
 }
+
+/** 当前源串口下拉；列表为空时保留一个占位项，避免下拉框显示空白。 */
+const serialPortOptions = computed<SelectOption<string>[]>(() => {
+  if (knownPorts.value.length === 0) {
+    return [
+      {
+        value: props.draft.serialPortName,
+        label: props.draft.serialPortName || '未检测到串口',
+      },
+    ];
+  }
+  return knownPorts.value.map((port) => ({
+    value: port.portName,
+    label: `${port.portName} · ${port.portType}`,
+  }));
+});
 
 /** 定向转发的目标串口下拉：排除源串口；当前值非法时保留并标注。 */
 const forwardSerialOptions = computed<SerialPortInfo[]>(() => {
@@ -59,11 +119,25 @@ const forwardSerialOptions = computed<SerialPortInfo[]>(() => {
   ];
 });
 
+const forwardSerialPortOptions = computed<SelectOption<string>[]>(() => {
+  if (forwardSerialOptions.value.length === 0) {
+    return [
+      {
+        value: props.draft.forwardSerialPortName,
+        label: props.draft.forwardSerialPortName || '未检测到串口',
+      },
+    ];
+  }
+  return forwardSerialOptions.value.map((port) => ({
+    value: port.portName,
+    label: `${port.portName} · ${port.portType}`,
+  }));
+});
+
 /** 与后端 validate_against 一致的行内提示；空串表示可以打开。 */
 const forwardIssue = computed(() => validateForwardDraft(props.draft));
 
-function handleForwardTargetKindChange(event: Event): void {
-  const value = (event.target as HTMLSelectElement).value as ForwardTargetKind;
+function handleForwardTargetKindChange(value: ForwardTargetKind): void {
   props.draft.forwardTargetKind = value;
   if (value !== 'serial') {
     return;
@@ -92,25 +166,26 @@ function handleForwardTargetKindChange(event: Event): void {
 
     <label class="field">
       <span class="label">传输类型</span>
-      <select :value="kind" :disabled="disabled" @change="handleKindChange">
-        <option v-for="item in TRANSPORT_KINDS" :key="item" :value="item">
-          {{ TRANSPORT_LABELS[item] }}
-        </option>
-      </select>
+      <AppSelect
+        :model-value="kind"
+        :options="transportOptions"
+        :disabled="disabled"
+        aria-label="传输类型"
+        @update:model-value="handleKindChange"
+      />
     </label>
 
     <template v-if="kind === 'serial'">
       <label class="field">
         <span class="label">串口</span>
         <span class="inline">
-          <select v-model="draft.serialPortName" :disabled="disabled">
-            <option v-if="knownPorts.length === 0" :value="draft.serialPortName">
-              {{ draft.serialPortName || '未检测到串口' }}
-            </option>
-            <option v-for="port in knownPorts" :key="port.portName" :value="port.portName">
-              {{ port.portName }} · {{ port.portType }}
-            </option>
-          </select>
+          <AppSelect
+            v-model="draft.serialPortName"
+            class="inline-select"
+            :options="serialPortOptions"
+            :disabled="disabled"
+            aria-label="串口"
+          />
           <button class="ghost small" :disabled="disabled" @click="emit('refresh-ports')">
             刷新
           </button>
@@ -130,37 +205,41 @@ function handleForwardTargetKindChange(event: Event): void {
       <div class="field-grid">
         <label class="field">
           <span class="label">数据位</span>
-          <select v-model.number="draft.serialDataBits" :disabled="disabled">
-            <option :value="5">5</option>
-            <option :value="6">6</option>
-            <option :value="7">7</option>
-            <option :value="8">8</option>
-          </select>
+          <AppSelect
+            v-model="draft.serialDataBits"
+            :options="dataBitOptions"
+            :disabled="disabled"
+            aria-label="数据位"
+          />
         </label>
         <label class="field">
           <span class="label">停止位</span>
-          <select v-model="draft.serialStopBits" :disabled="disabled">
-            <option value="one">1</option>
-            <option value="two">2</option>
-          </select>
+          <AppSelect
+            v-model="draft.serialStopBits"
+            :options="stopBitOptions"
+            :disabled="disabled"
+            aria-label="停止位"
+          />
         </label>
       </div>
       <div class="field-grid">
         <label class="field">
           <span class="label">校验</span>
-          <select v-model="draft.serialParity" :disabled="disabled">
-            <option value="none">无</option>
-            <option value="odd">奇</option>
-            <option value="even">偶</option>
-          </select>
+          <AppSelect
+            v-model="draft.serialParity"
+            :options="parityOptions"
+            :disabled="disabled"
+            aria-label="校验"
+          />
         </label>
         <label class="field">
           <span class="label">流控</span>
-          <select v-model="draft.serialFlowControl" :disabled="disabled">
-            <option value="none">无</option>
-            <option value="software">软件</option>
-            <option value="hardware">硬件</option>
-          </select>
+          <AppSelect
+            v-model="draft.serialFlowControl"
+            :options="flowControlOptions"
+            :disabled="disabled"
+            aria-label="流控"
+          />
         </label>
       </div>
 
@@ -172,24 +251,24 @@ function handleForwardTargetKindChange(event: Event): void {
 
         <label class="field">
           <span class="label">转发模式</span>
-          <select v-model="draft.forwardMode" :disabled="disabled">
-            <option value="off">关闭</option>
-            <option value="directed">定向转发（TCP 客户端 / 串口）</option>
-            <option value="server">服务端透传（TCP 服务端）</option>
-          </select>
+          <AppSelect
+            v-model="draft.forwardMode"
+            :options="forwardModeOptions"
+            :disabled="disabled"
+            aria-label="转发模式"
+          />
         </label>
 
         <template v-if="draft.forwardMode === 'directed'">
           <label class="field">
             <span class="label">目标类型</span>
-            <select
-              :value="draft.forwardTargetKind"
+            <AppSelect
+              :model-value="draft.forwardTargetKind"
+              :options="forwardTargetKindOptions"
               :disabled="disabled"
-              @change="handleForwardTargetKindChange"
-            >
-              <option value="tcpClient">TCP 客户端</option>
-              <option value="serial">串口</option>
-            </select>
+              aria-label="目标类型"
+              @update:model-value="handleForwardTargetKindChange"
+            />
           </label>
 
           <template v-if="draft.forwardTargetKind === 'tcpClient'">
@@ -248,21 +327,13 @@ function handleForwardTargetKindChange(event: Event): void {
             <label class="field">
               <span class="label">目标串口</span>
               <span class="inline">
-                <select v-model="draft.forwardSerialPortName" :disabled="disabled">
-                  <option
-                    v-if="forwardSerialOptions.length === 0"
-                    :value="draft.forwardSerialPortName"
-                  >
-                    {{ draft.forwardSerialPortName || '未检测到串口' }}
-                  </option>
-                  <option
-                    v-for="port in forwardSerialOptions"
-                    :key="port.portName"
-                    :value="port.portName"
-                  >
-                    {{ port.portName }} · {{ port.portType }}
-                  </option>
-                </select>
+                <AppSelect
+                  v-model="draft.forwardSerialPortName"
+                  class="inline-select"
+                  :options="forwardSerialPortOptions"
+                  :disabled="disabled"
+                  aria-label="目标串口"
+                />
                 <button class="ghost small" :disabled="disabled" @click="emit('refresh-ports')">
                   刷新
                 </button>
@@ -282,37 +353,41 @@ function handleForwardTargetKindChange(event: Event): void {
             <div class="field-grid">
               <label class="field">
                 <span class="label">数据位</span>
-                <select v-model.number="draft.forwardSerialDataBits" :disabled="disabled">
-                  <option :value="5">5</option>
-                  <option :value="6">6</option>
-                  <option :value="7">7</option>
-                  <option :value="8">8</option>
-                </select>
+                <AppSelect
+                  v-model="draft.forwardSerialDataBits"
+                  :options="dataBitOptions"
+                  :disabled="disabled"
+                  aria-label="转发串口数据位"
+                />
               </label>
               <label class="field">
                 <span class="label">停止位</span>
-                <select v-model="draft.forwardSerialStopBits" :disabled="disabled">
-                  <option value="one">1</option>
-                  <option value="two">2</option>
-                </select>
+                <AppSelect
+                  v-model="draft.forwardSerialStopBits"
+                  :options="stopBitOptions"
+                  :disabled="disabled"
+                  aria-label="转发串口停止位"
+                />
               </label>
             </div>
             <div class="field-grid">
               <label class="field">
                 <span class="label">校验</span>
-                <select v-model="draft.forwardSerialParity" :disabled="disabled">
-                  <option value="none">无</option>
-                  <option value="odd">奇</option>
-                  <option value="even">偶</option>
-                </select>
+                <AppSelect
+                  v-model="draft.forwardSerialParity"
+                  :options="parityOptions"
+                  :disabled="disabled"
+                  aria-label="转发串口校验"
+                />
               </label>
               <label class="field">
                 <span class="label">流控</span>
-                <select v-model="draft.forwardSerialFlowControl" :disabled="disabled">
-                  <option value="none">无</option>
-                  <option value="software">软件</option>
-                  <option value="hardware">硬件</option>
-                </select>
+                <AppSelect
+                  v-model="draft.forwardSerialFlowControl"
+                  :options="flowControlOptions"
+                  :disabled="disabled"
+                  aria-label="转发串口流控"
+                />
               </label>
             </div>
           </template>
@@ -609,10 +684,11 @@ function handleForwardTargetKindChange(event: Event): void {
 
 .inline {
   display: flex;
+  align-items: stretch;
   gap: var(--space-1);
 }
 
-.inline select {
+.inline .inline-select {
   flex: 1;
   min-width: 0;
 }

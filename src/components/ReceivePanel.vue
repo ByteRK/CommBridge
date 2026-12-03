@@ -291,6 +291,10 @@ function blockClass(block: DisplayBlock): Record<string, boolean> {
   font-family: var(--font-mono);
   font-size: var(--font-size-data);
   line-height: 1.45;
+  /* 界面其余文字不可选中，但收发数据区需要支持框选与复制。 */
+  cursor: text;
+  user-select: text;
+  -webkit-user-select: text;
 }
 
 .empty {

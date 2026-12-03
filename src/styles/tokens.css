@@ -9,6 +9,9 @@
   --color-text-muted: #9a9a9a;
   --color-accent: #4a9eff;
   --color-accent-weak: #7fb2e2;
+  /* 自绘下拉 / 悬浮层的强调底色与阴影。 */
+  --color-accent-soft: rgba(74, 158, 255, 0.18);
+  --shadow-popover: 0 10px 28px rgba(0, 0, 0, 0.45), 0 2px 6px rgba(0, 0, 0, 0.3);
   --color-success: #4caf50;
   --color-warning: #ffb74d;
   --color-danger: #e57373;
@@ -49,6 +52,8 @@
   --color-hex: #a4522d;
   --color-timestamp: #3f7a3f;
   --color-accent-weak: #2f6fb5;
+  --color-accent-soft: rgba(47, 111, 181, 0.14);
+  --shadow-popover: 0 10px 28px rgba(0, 0, 0, 0.18), 0 2px 6px rgba(0, 0, 0, 0.1);
   --color-tx: #2f6fb5;
   --color-tx-row: rgba(47, 111, 181, 0.07);
   --color-mask: rgba(0, 0, 0, 0.32);
@@ -73,6 +78,17 @@ body {
   font-family: var(--font-ui);
   font-size: var(--font-size-ui);
   overflow: hidden;
+  /* 桌面应用观感：界面文字默认不可框选，仅在输入控件与数据区放开。 */
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+/* 可编辑控件保留原生选择/输入行为。 */
+input,
+textarea,
+[contenteditable="true"] {
+  user-select: text;
+  -webkit-user-select: text;
 }
 
 ::-webkit-scrollbar {

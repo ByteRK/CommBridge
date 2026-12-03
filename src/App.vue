@@ -2,6 +2,7 @@
 import { computed, onMounted, onUnmounted, reactive, ref, shallowRef, watch } from 'vue';
 import type { Channel } from '@tauri-apps/api/core';
 import type { UnlistenFn } from '@tauri-apps/api/event';
+import AppSelect from './components/AppSelect.vue';
 import ConnectionList from './components/ConnectionList.vue';
 import ForwardPanel from './components/ForwardPanel.vue';
 import HistoryPanel from './components/HistoryPanel.vue';
@@ -11,6 +12,7 @@ import SendPanel from './components/SendPanel.vue';
 import StatusBar from './components/StatusBar.vue';
 import TitleBar from './components/TitleBar.vue';
 import TransportConfigPanel from './components/TransportConfigPanel.vue';
+import type { SelectOption } from './components/select';
 import {
   APP_VERSION,
   BUFFER_LIMIT_MIB_MAX,
@@ -224,6 +226,21 @@ const transportLabel = computed(() => TRANSPORT_LABELS[transportKind.value]);
 const parserLabel = computed(
   () => parserList.value.find((parser) => parser.name === parserName.value)?.label ?? parserName.value,
 );
+
+const formatOptions: SelectOption<DisplayFormat>[] = [
+  { value: 'ascii', label: 'ASCII' },
+  { value: 'utf8', label: 'UTF-8' },
+  { value: 'hex', label: 'HEX' },
+];
+
+const parserOptions = computed<SelectOption<string>[]>(() =>
+  parserList.value.map((parser) => ({ value: parser.name, label: parser.label })),
+);
+
+const fontSizeOptions: SelectOption<number>[] = FONT_SIZE_OPTIONS.map((size) => ({
+  value: size,
+  label: `${size}px`,
+}));
 
 // 窄窗口：右栏折叠为抽屉；宽窗口恢复用户手动折叠状态。
 const effectiveRightVisible = computed(() =>
@@ -552,8 +569,7 @@ async function applyDisplayFormat(): Promise<void> {
   }
 }
 
-async function handleFormatChange(event: Event): Promise<void> {
-  const value = (event.target as HTMLSelectElement).value as DisplayFormat;
+async function handleFormatChange(value: DisplayFormat): Promise<void> {
   if (value === format.value) {
     return;
   }
@@ -695,14 +711,9 @@ async function applyParserSelection(name: string): Promise<boolean> {
   }
 }
 
-function handleParserChange(event: Event): void {
-  const select = event.target as HTMLSelectElement;
-  void applyParserSelection(select.value).then((applied) => {
-    // 失败时把下拉框恢复到后端仍生效的解析器，避免显示与状态不一致。
-    if (!applied) {
-      select.value = parserName.value;
-    }
-  });
+function handleParserChange(name: string): void {
+  // 失败时 parserName 不会被更新，AppSelect 会继续显示后端仍生效的解析器。
+  void applyParserSelection(name);
 }
 
 /** 启动时把配置中的解析器同步给后端；失败仅行内提示，不阻塞启动。 */
@@ -743,8 +754,8 @@ function applyFontSize(size: number): void {
   document.documentElement.style.setProperty('--font-size-data', `${clamped}px`);
 }
 
-function handleFontSizeChange(event: Event): void {
-  applyFontSize(Number((event.target as HTMLSelectElement).value));
+function handleFontSizeChange(value: number): void {
+  applyFontSize(value);
   schedulePersist();
 }
 
@@ -1332,11 +1343,14 @@ onUnmounted(() => {
       <span class="divider" />
       <label class="toolbar-item">
         格式
-        <select :value="format" @change="handleFormatChange">
-          <option value="ascii">ASCII</option>
-          <option value="utf8">UTF-8</option>
-          <option value="hex">HEX</option>
-        </select>
+        <AppSelect
+          class="format-select"
+          compact
+          :model-value="format"
+          :options="formatOptions"
+          aria-label="显示格式"
+          @update:model-value="handleFormatChange"
+        />
       </label>
       <label class="toolbar-check">
         <input type="checkbox" :checked="showHexOffset" @change="handleOffsetChange" />
@@ -1347,16 +1361,15 @@ onUnmounted(() => {
         :title="`接收显示解析器：${parserLabel}（只影响显示与日志，不影响传输/转发）`"
       >
         解析器
-        <select
-          :value="parserName"
+        <AppSelect
+          class="parser-select"
+          compact
+          :model-value="parserName"
+          :options="parserOptions"
           :disabled="parserBusy"
           aria-label="接收显示解析器"
-          @change="handleParserChange"
-        >
-          <option v-for="parser in parserList" :key="parser.name" :value="parser.name">
-            {{ parser.label }}
-          </option>
-        </select>
+          @update:model-value="handleParserChange"
+        />
       </label>
       <span v-if="parserError" class="parser-error" :title="parserError" aria-live="polite">
         解析器错误
@@ -1364,9 +1377,14 @@ onUnmounted(() => {
       <span class="divider" />
       <label class="toolbar-item">
         字号
-        <select :value="fontSizePx" aria-label="数据区字号" @change="handleFontSizeChange">
-          <option v-for="size in FONT_SIZE_OPTIONS" :key="size" :value="size">{{ size }}px</option>
-        </select>
+        <AppSelect
+          class="font-select"
+          compact
+          :model-value="fontSizePx"
+          :options="fontSizeOptions"
+          aria-label="数据区字号"
+          @update:model-value="handleFontSizeChange"
+        />
       </label>
       <button class="ghost small" @click="toggleTheme">
         {{ theme === 'dark' ? '☾ 深色' : '☀ 浅色' }}
@@ -1668,13 +1686,16 @@ onUnmounted(() => {
   font-size: var(--font-size-small);
 }
 
-.toolbar-item select {
-  padding: 2px 4px;
-  font-size: 12px;
+.format-select {
+  width: 76px;
 }
 
-.parser-item select {
-  max-width: 168px;
+.parser-select {
+  width: 152px;
+}
+
+.font-select {
+  width: 68px;
 }
 
 .parser-error {

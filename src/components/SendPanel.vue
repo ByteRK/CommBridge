@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue';
+import AppSelect from './AppSelect.vue';
+import type { SelectOption } from './select';
 import type {
   ConnectionInfo,
   DisplayFormat,
@@ -34,6 +36,36 @@ const emit = defineEmits<{
 
 const targetKey = computed(() => sendTargetKey(props.target));
 const targetText = computed(() => sendTargetLabel(props.target, props.connections));
+
+const formatOptions: SelectOption<DisplayFormat>[] = [
+  { value: 'ascii', label: 'ASCII' },
+  { value: 'utf8', label: 'UTF-8' },
+  { value: 'hex', label: 'HEX' },
+];
+
+const lineEndingOptions: SelectOption<LineEnding>[] = [
+  { value: 'none', label: '无' },
+  { value: 'cr', label: 'CR' },
+  { value: 'lf', label: 'LF' },
+  { value: 'crlf', label: 'CRLF' },
+];
+
+const targetOptions = computed<SelectOption<string>[]>(() => {
+  const options: SelectOption<string>[] = [{ value: 'active', label: '当前连接' }];
+  if (props.supportsConnections) {
+    options.push({ value: 'broadcast', label: '全部连接（广播）' });
+  }
+  for (const connection of props.connections) {
+    options.push({ value: `connection:${connection.id}`, label: connection.label });
+  }
+  // 目标连接已断开但状态尚未回收时，保留当前值并标注，避免下拉框显示为空。
+  const current = targetKey.value;
+  if (!options.some((option) => option.value === current)) {
+    options.push({ value: current, label: targetText.value });
+  }
+  return options;
+});
+
 const placeholder = computed(() =>
   props.format === 'hex'
     ? 'HEX：空格分隔十六进制，如 01 02 0A；Ctrl+Enter 发送'
@@ -44,16 +76,16 @@ function handleInput(event: Event): void {
   emit('content-change', (event.target as HTMLTextAreaElement).value);
 }
 
-function handleFormatChange(event: Event): void {
-  emit('format-change', (event.target as HTMLSelectElement).value as DisplayFormat);
+function handleFormatChange(value: DisplayFormat): void {
+  emit('format-change', value);
 }
 
-function handleLineEndingChange(event: Event): void {
-  emit('line-ending-change', (event.target as HTMLSelectElement).value as LineEnding);
+function handleLineEndingChange(value: LineEnding): void {
+  emit('line-ending-change', value);
 }
 
-function handleTargetChange(event: Event): void {
-  emit('target-change', sendTargetFromKey((event.target as HTMLSelectElement).value));
+function handleTargetChange(value: string): void {
+  emit('target-change', sendTargetFromKey(value));
 }
 
 function requestSend(): void {
@@ -92,34 +124,36 @@ function requestSend(): void {
       <div class="send-options">
         <label class="option">
           格式
-          <select :value="format" @change="handleFormatChange">
-            <option value="ascii">ASCII</option>
-            <option value="utf8">UTF-8</option>
-            <option value="hex">HEX</option>
-          </select>
+          <AppSelect
+            class="format-select"
+            compact
+            :model-value="format"
+            :options="formatOptions"
+            aria-label="发送格式"
+            @update:model-value="handleFormatChange"
+          />
         </label>
         <label class="option">
           行尾
-          <select :value="lineEnding" @change="handleLineEndingChange">
-            <option value="none">无</option>
-            <option value="cr">CR</option>
-            <option value="lf">LF</option>
-            <option value="crlf">CRLF</option>
-          </select>
+          <AppSelect
+            class="ending-select"
+            compact
+            :model-value="lineEnding"
+            :options="lineEndingOptions"
+            aria-label="行尾"
+            @update:model-value="handleLineEndingChange"
+          />
         </label>
         <label class="option option-target">
           目标
-          <select :value="targetKey" @change="handleTargetChange">
-            <option value="active">当前连接</option>
-            <option v-if="supportsConnections" value="broadcast">全部连接（广播）</option>
-            <option
-              v-for="connection in connections"
-              :key="connection.id"
-              :value="`connection:${connection.id}`"
-            >
-              {{ connection.label }}
-            </option>
-          </select>
+          <AppSelect
+            class="target-select"
+            compact
+            :model-value="targetKey"
+            :options="targetOptions"
+            aria-label="发送目标"
+            @update:model-value="handleTargetChange"
+          />
         </label>
       </div>
       <div class="submit-row">
@@ -215,9 +249,12 @@ function requestSend(): void {
   white-space: nowrap;
 }
 
-.option select {
-  padding: 2px 4px;
-  font-size: 12px;
+.format-select {
+  width: 76px;
+}
+
+.ending-select {
+  width: 66px;
 }
 
 .option-target {
@@ -225,7 +262,7 @@ function requestSend(): void {
   min-width: 130px;
 }
 
-.option-target select {
+.target-select {
   flex: 1;
   min-width: 0;
 }
