@@ -84,10 +84,11 @@ npm run tauri build
 `.github/workflows/release.yml`：
 
 - 触发：推送 `v*` tag，或手动 `workflow_dispatch`。
-- 矩阵：`windows-latest`、`ubuntu-22.04`、`macos-14`（arm64）、`macos-13`（x64）。
+- 矩阵：`windows-latest`（NSIS + portable zip）、`ubuntu-22.04`（AppImage + deb）、`macos-13` ×2（arm64/x64 交叉编译，`.app.zip` + dmg）。
+- 手动触发有两个开关：`platforms`（all / windows / linux / macos，只跑需要的平台）；仓库变量 `MACOS_RUNNER`（例如设为 `self-hosted`，macOS 作业就改到自托管机器，**不用改 workflow**）。
 - 步骤：安装 Node/Rust 与 Linux 依赖 → `npm ci` → `npm run tauri build` → 收集产物 → `softprops/action-gh-release` 上传。
 - Windows 额外打包 portable zip，macOS 额外打包 `.app.zip`。
-- 手动触发时不发布 Release，只保留 Actions artifact，便于验证。
+- 手动触发时若 ref 不是 tag，只保留 Actions artifact，不发布 Release。
 
 **已知限制（已实测）**：本仓库账号无法使用 GitHub 托管的 macOS runner。`macos-14` 直接报 `configuration 'macos-14-arm64-us-default' is not supported`；改用 `macos-13`、`macos-15`、`macos-latest` 后作业均无限期排队，而同一矩阵里的 Windows/Linux 作业在同一分钟内启动并成功。要产出 macOS 产物，需要二选一：① 为账号开通 macOS runner 额度（私有仓库按分钟计费，public 仓库免费但受账号策略限制）；② 添加一台 macOS 自托管 runner，把矩阵里的 `runs-on` 改为 `[self-hosted, macos]`。workflow 本身不需要改，arm64 已用 `--target aarch64-apple-darwin` 交叉编译覆盖，不依赖 Apple 硬件。
 

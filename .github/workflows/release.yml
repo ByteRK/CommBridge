@@ -5,6 +5,16 @@ on:
     tags:
       - "v*"
   workflow_dispatch:
+    inputs:
+      platforms:
+        description: "要构建的平台"
+        type: choice
+        default: all
+        options:
+          - all
+          - windows
+          - linux
+          - macos
 
 permissions:
   contents: write
@@ -16,7 +26,15 @@ concurrency:
 jobs:
   build:
     name: ${{ matrix.label }}
-    runs-on: ${{ matrix.platform }}
+    # 设置仓库变量 MACOS_RUNNER（例如 self-hosted）即可在自托管 macOS 机器上
+    # 构建，无需改本文件；未设置时回退到 GitHub 托管的 macos-13。
+    runs-on: ${{ matrix.platform == 'macos-13' && (vars.MACOS_RUNNER || 'macos-13') || matrix.platform }}
+    if: >-
+      github.event_name != 'workflow_dispatch' ||
+      inputs.platforms == 'all' ||
+      (inputs.platforms == 'windows' && matrix.platform == 'windows-latest') ||
+      (inputs.platforms == 'linux' && matrix.platform == 'ubuntu-22.04') ||
+      (inputs.platforms == 'macos' && startsWith(matrix.platform, 'macos'))
     strategy:
       fail-fast: false
       matrix:
