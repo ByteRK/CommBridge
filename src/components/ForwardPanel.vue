@@ -48,7 +48,7 @@ const visibleError = computed(() => (props.state === 'error' ? props.error : '')
       </span>
     </div>
 
-    <div class="summary-card">
+    <div class="card summary-card">
       <div class="summary-row">
         <span class="summary-key">{{ isServer ? '监听' : '目标' }}</span>
         <span class="summary-value">{{ targetSummary }}</span>
@@ -105,9 +105,9 @@ const visibleError = computed(() => (props.state === 'error' ? props.error : '')
   margin-left: 4px;
   padding: 0 5px;
   border: 1px solid var(--color-border-strong);
-  border-radius: 3px;
+  border-radius: var(--radius-xs);
   color: var(--color-text-muted);
-  font-size: 10px;
+  font-size: var(--font-size-2xs);
   font-weight: 400;
   line-height: 14px;
 }
@@ -146,9 +146,6 @@ const visibleError = computed(() => (props.state === 'error' ? props.error : '')
   display: grid;
   gap: 5px;
   padding: var(--space-1) var(--space-2);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-sm);
-  background: var(--color-panel-alt);
 }
 
 .summary-row {
@@ -156,7 +153,7 @@ const visibleError = computed(() => (props.state === 'error' ? props.error : '')
   align-items: baseline;
   gap: var(--space-2);
   min-width: 0;
-  font-size: 11px;
+  font-size: var(--font-size-small);
 }
 
 .summary-key {
@@ -184,10 +181,10 @@ const visibleError = computed(() => (props.state === 'error' ? props.error : '')
   gap: 4px;
   padding: 1px 6px;
   border: 1px solid var(--color-border);
-  border-radius: 3px;
+  border-radius: var(--radius-xs);
   background: var(--color-bg);
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: var(--font-size-2xs);
 }
 
 .stat-label {

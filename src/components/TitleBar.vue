@@ -217,7 +217,7 @@ onUnmounted(() => {
 
 .brand-name {
   color: var(--color-accent);
-  font-size: 12px;
+  font-size: var(--font-size-caption);
   font-weight: 650;
   letter-spacing: 0.02em;
   white-space: nowrap;
@@ -226,7 +226,7 @@ onUnmounted(() => {
 .brand-version {
   color: var(--color-text-muted);
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: var(--font-size-2xs);
   white-space: nowrap;
 }
 

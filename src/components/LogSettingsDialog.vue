@@ -123,7 +123,7 @@ function handleFormatInput(event: Event): void {
   display: inline-flex;
   align-items: center;
   gap: 3px;
-  font-size: 12px;
+  font-size: var(--font-size-caption);
   font-weight: 600;
 }
 
@@ -147,17 +147,6 @@ function handleFormatInput(event: Event): void {
   font-size: var(--font-size-small);
 }
 
-.field {
-  display: grid;
-  gap: 3px;
-  min-width: 0;
-}
-
-.field > .label {
-  color: var(--color-text-muted);
-  font-size: var(--font-size-small);
-}
-
 .dir-row {
   display: flex;
   align-items: stretch;
@@ -170,7 +159,7 @@ function handleFormatInput(event: Event): void {
   min-width: 0;
   color: var(--color-text-muted);
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: var(--font-size-small);
 }
 
 .check-row {
@@ -183,11 +172,11 @@ function handleFormatInput(event: Event): void {
 
 .format-input {
   font-family: var(--font-mono);
-  font-size: 12px;
+  font-size: var(--font-size-caption);
 }
 
 code {
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: var(--font-size-2xs);
 }
 </style>

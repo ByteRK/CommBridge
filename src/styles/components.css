@@ -1,0 +1,38 @@
+/*
+ * 跨组件的公共样式。只放「两处以上逐字重复」的规则；
+ * 布局微调与单组件专属样式仍留在各自 .vue 的 scoped 块里。
+ * 顺序：tokens.css（变量 + 基座）→ 本文件 → 组件 scoped。
+ */
+
+/* 设置窗体里的字段行：标签在上、控件在下。 */
+.field {
+  display: grid;
+  gap: var(--space-0-5);
+  min-width: 0;
+}
+
+.field > .label {
+  color: var(--color-text-muted);
+  font-size: var(--font-size-small);
+}
+
+.field > input,
+.field > textarea,
+.field > .app-select {
+  width: 100%;
+  min-width: 0;
+}
+
+/* 卡片 / 内嵌面板的统一表面。 */
+.card {
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-panel-alt);
+}
+
+/* 列表为空时的占位文案。 */
+.empty {
+  margin: 0;
+  padding: var(--space-2) 0;
+  font-size: var(--font-size-small);
+}

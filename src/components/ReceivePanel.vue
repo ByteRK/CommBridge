@@ -372,7 +372,7 @@ function blockClass(block: DisplayBlock): Record<string, boolean> {
   border-bottom: 1px solid var(--color-border);
   background: rgba(255, 183, 77, 0.08);
   color: var(--color-warning);
-  font-size: 12px;
+  font-size: var(--font-size-caption);
 }
 
 .receive-list {
@@ -428,7 +428,7 @@ function blockClass(block: DisplayBlock): Record<string, boolean> {
   gap: var(--space-2);
   overflow: hidden;
   color: var(--color-text-muted);
-  font-size: 11px;
+  font-size: var(--font-size-small);
   line-height: 1.4;
   white-space: nowrap;
 }
@@ -454,9 +454,9 @@ function blockClass(block: DisplayBlock): Record<string, boolean> {
 .role {
   padding: 0 4px;
   border: 1px solid var(--color-border);
-  border-radius: 3px;
+  border-radius: var(--radius-xs);
   color: var(--color-text-muted);
-  font-size: 10px;
+  font-size: var(--font-size-2xs);
   line-height: 13px;
 }
 

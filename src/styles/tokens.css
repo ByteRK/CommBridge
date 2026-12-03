@@ -28,11 +28,23 @@
   --font-size-ui: 13px;
   --font-size-data: 13px;
   --font-size-small: 11px;
+  /* 10px 徽章字与 12px 说明字此前散落在各组件里，统一为语义变量。 */
+  --font-size-2xs: 10px;
+  --font-size-caption: 12px;
   --radius-sm: 4px;
+  /* 标签、浮层选项用更小的圆角。 */
+  --radius-xs: 3px;
   --space-1: 4px;
   --space-2: 8px;
   --space-3: 12px;
   --space-4: 16px;
+  /* 3px 间距（字段行 gap）出现频率高于 4px 梯度的一档。 */
+  --space-0-5: 3px;
+  /* 浮层与弹窗的层级：下拉 1000 < 弹窗 1100 < 悬浮提示 2000。 */
+  --z-popover: 1000;
+  --z-modal: 1100;
+  --z-tooltip: 2000;
+  --opacity-disabled: 0.5;
   /* 无边框自绘标题栏高度。 */
   --titlebar-height: 32px;
 }
@@ -141,7 +153,7 @@ input[type="checkbox"] {
   margin: 0;
   padding: 0;
   border: 1px solid var(--color-border-strong);
-  border-radius: 3px;
+  border-radius: var(--radius-xs);
   background-color: var(--color-bg);
   background-repeat: no-repeat;
   background-position: center;
@@ -251,10 +263,10 @@ button.ghost.active {
   align-items: center;
   padding: 0 5px;
   border: 1px solid var(--color-border-strong);
-  border-radius: 3px;
+  border-radius: var(--radius-xs);
   color: var(--color-text-muted);
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: var(--font-size-2xs);
   line-height: 16px;
   letter-spacing: 0.04em;
 }
@@ -269,7 +281,7 @@ button.ghost.active {
 
 .panel-head h3 {
   margin: 0;
-  font-size: 12px;
+  font-size: var(--font-size-caption);
   font-weight: 600;
   letter-spacing: 0.02em;
 }
@@ -277,7 +289,7 @@ button.ghost.active {
 /* v-tip 指令生成的统一悬浮提示；替代原生 title 浮窗。 */
 .app-tooltip {
   position: fixed;
-  z-index: 2000;
+  z-index: var(--z-tooltip);
   width: max-content;
   max-width: min(380px, calc(100vw - 16px));
   padding: 4px 8px;

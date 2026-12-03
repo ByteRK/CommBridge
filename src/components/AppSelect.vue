@@ -516,12 +516,12 @@ onBeforeUnmount(() => {
 .app-select.is-compact .select-trigger {
   gap: 5px;
   padding: 2px 6px;
-  font-size: 12px;
+  font-size: var(--font-size-caption);
 }
 
 .select-menu {
   position: fixed;
-  z-index: 1000;
+  z-index: var(--z-popover);
   display: flex;
   flex-direction: column;
   gap: 1px;
@@ -545,7 +545,7 @@ onBeforeUnmount(() => {
 }
 
 .select-menu.is-compact {
-  font-size: 12px;
+  font-size: var(--font-size-caption);
 }
 
 .select-option {
@@ -556,7 +556,7 @@ onBeforeUnmount(() => {
   min-width: 0;
   min-height: 26px;
   padding: 3px 8px;
-  border-radius: 3px;
+  border-radius: var(--radius-xs);
   color: var(--color-text);
   white-space: nowrap;
   cursor: pointer;
@@ -594,7 +594,7 @@ onBeforeUnmount(() => {
 .select-empty {
   padding: 5px 8px;
   color: var(--color-text-muted);
-  font-size: 12px;
+  font-size: var(--font-size-caption);
   white-space: nowrap;
 }
 

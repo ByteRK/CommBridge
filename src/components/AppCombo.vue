@@ -425,7 +425,7 @@ onBeforeUnmount(stopListening);
 
 .combo-menu {
   position: fixed;
-  z-index: 1000;
+  z-index: var(--z-popover);
   display: flex;
   flex-direction: column;
   gap: 1px;
@@ -441,7 +441,7 @@ onBeforeUnmount(stopListening);
   box-shadow: var(--shadow-popover);
   color: var(--color-text);
   font-family: var(--font-ui);
-  font-size: 12px;
+  font-size: var(--font-size-caption);
   line-height: 1.35;
   user-select: none;
   -webkit-user-select: none;
@@ -455,7 +455,7 @@ onBeforeUnmount(stopListening);
   gap: 16px;
   min-height: 24px;
   padding: 3px 8px;
-  border-radius: 3px;
+  border-radius: var(--radius-xs);
   color: var(--color-text);
   font-family: var(--font-mono);
   white-space: nowrap;

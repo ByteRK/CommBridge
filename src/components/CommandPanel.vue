@@ -124,13 +124,7 @@ function sendNow(item: CommandItem): void {
 .group-count {
   flex: none;
   color: var(--color-text-muted);
-  font-size: 10px;
-}
-
-.empty {
-  margin: 0;
-  padding: var(--space-2) 0;
-  font-size: var(--font-size-small);
+  font-size: var(--font-size-2xs);
 }
 
 .command-items {
@@ -193,7 +187,7 @@ function sendNow(item: CommandItem): void {
 
 .command-text.is-secondary {
   color: var(--color-text-muted);
-  font-size: 10px;
+  font-size: var(--font-size-2xs);
 }
 
 /* 提高选择器权重，压过全局 button:disabled 的 opacity，未 hover 时保持隐藏。 */

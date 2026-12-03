@@ -69,7 +69,7 @@ onUnmounted(() => window.removeEventListener('keydown', handleKeydown, true));
 .modal-mask {
   position: fixed;
   inset: 0;
-  z-index: 1100;
+  z-index: var(--z-modal);
   display: flex;
   align-items: center;
   justify-content: center;

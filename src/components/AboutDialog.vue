@@ -49,7 +49,7 @@ onUnmounted(() => window.removeEventListener('keydown', handleKeydown, true));
           多传输通讯调试工具：串口、TCP、UDP、WebSocket
         </p>
 
-        <dl class="facts">
+        <dl class="card facts">
           <dt>作者</dt>
           <dd>Ricken</dd>
           <dt>协议</dt>
@@ -87,7 +87,7 @@ onUnmounted(() => window.removeEventListener('keydown', handleKeydown, true));
 .about-mask {
   position: fixed;
   inset: 0;
-  z-index: 1100;
+  z-index: var(--z-modal);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -132,13 +132,13 @@ onUnmounted(() => window.removeEventListener('keydown', handleKeydown, true));
 .brand-version {
   color: var(--color-text-muted);
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: var(--font-size-small);
 }
 
 .summary {
   margin: 0;
   color: var(--color-text-muted);
-  font-size: 12px;
+  font-size: var(--font-size-caption);
   line-height: 1.6;
 }
 
@@ -148,10 +148,7 @@ onUnmounted(() => window.removeEventListener('keydown', handleKeydown, true));
   gap: 6px var(--space-2);
   margin: 0;
   padding: var(--space-2);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-sm);
-  background: var(--color-panel-alt);
-  font-size: 12px;
+  font-size: var(--font-size-caption);
 }
 
 .facts dt {
@@ -181,7 +178,7 @@ onUnmounted(() => window.removeEventListener('keydown', handleKeydown, true));
 
 .link-status {
   margin: 0;
-  font-size: 11px;
+  font-size: var(--font-size-small);
   line-height: 1.5;
   color: var(--color-text-muted);
 }
@@ -197,6 +194,6 @@ onUnmounted(() => window.removeEventListener('keydown', handleKeydown, true));
 .copyright {
   margin: 0;
   color: var(--color-text-muted);
-  font-size: 11px;
+  font-size: var(--font-size-small);
 }
 </style>

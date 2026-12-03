@@ -1834,13 +1834,13 @@ button.close-highlight:hover:not(:disabled) {
 .brand-version {
   color: var(--color-text-muted);
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: var(--font-size-2xs);
 }
 
 .transport-badge {
   padding: 0 6px;
   border: 1px solid var(--color-border);
-  border-radius: 3px;
+  border-radius: var(--radius-xs);
   color: var(--color-text-muted);
   font-size: var(--font-size-small);
   line-height: 18px;
@@ -1886,8 +1886,8 @@ button.close-highlight:hover:not(:disabled) {
   gap: 4px;
   padding: 0 8px;
   border: 1px solid var(--color-border);
-  border-radius: 3px;
-  font-size: 12px;
+  border-radius: var(--radius-xs);
+  font-size: var(--font-size-caption);
   font-weight: 600;
   line-height: 20px;
 }

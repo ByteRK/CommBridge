@@ -311,14 +311,14 @@ watch(
   width: 72px;
   padding: 2px 4px;
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: var(--font-size-small);
 }
 
 .interval-unit {
   flex: none;
   margin-left: -2px;
   color: var(--color-text-muted);
-  font-size: 10px;
+  font-size: var(--font-size-2xs);
 }
 
 .submit-status {

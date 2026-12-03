@@ -212,7 +212,7 @@ function save(): void {
 
           <p v-if="items.length === 0" class="muted empty">暂无指令</p>
           <div v-else class="item-list">
-            <article v-for="(item, index) in items" :key="item.id" class="item-card">
+            <article v-for="(item, index) in items" :key="item.id" class="card item-card">
               <div class="item-head">
                 <span class="item-index">#{{ index + 1 }}</span>
                 <span class="spacer" />
@@ -345,7 +345,7 @@ function save(): void {
   flex: none;
   color: var(--color-text-muted);
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: var(--font-size-2xs);
 }
 
 .group-item.active .group-size {
@@ -375,16 +375,6 @@ function save(): void {
   min-height: 0;
 }
 
-.field {
-  display: grid;
-  gap: 3px;
-}
-
-.field > .label {
-  color: var(--color-text-muted);
-  font-size: var(--font-size-small);
-}
-
 .field input,
 .field textarea {
   width: 100%;
@@ -394,7 +384,7 @@ function save(): void {
 .content-input {
   resize: vertical;
   font-family: var(--font-mono);
-  font-size: 12px;
+  font-size: var(--font-size-caption);
 }
 
 .item-list {
@@ -411,9 +401,6 @@ function save(): void {
   display: grid;
   gap: 4px;
   padding: var(--space-2);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-sm);
-  background: var(--color-panel-alt);
 }
 
 .item-head {
@@ -425,13 +412,7 @@ function save(): void {
 .item-index {
   color: var(--color-text-muted);
   font-family: var(--font-mono);
-  font-size: 10px;
-}
-
-.empty {
-  margin: 0;
-  padding: var(--space-2) 0;
-  font-size: var(--font-size-small);
+  font-size: var(--font-size-2xs);
 }
 
 .persistence {

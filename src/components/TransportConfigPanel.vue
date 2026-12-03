@@ -689,23 +689,7 @@ function handleForwardTargetKindChange(value: ForwardTargetKind): void {
 }
 
 .field {
-  display: grid;
-  gap: 3px;
-  min-width: 0;
   margin-bottom: var(--space-2);
-}
-
-.field > .label {
-  color: var(--color-text-muted);
-  font-size: var(--font-size-small);
-}
-
-/* 单行两列时，输入框必须允许收缩到列宽以内，否则会溢到相邻列造成重叠。 */
-.field > input,
-.field > textarea,
-.field > .app-select {
-  width: 100%;
-  min-width: 0;
 }
 
 .field-grid {
@@ -754,13 +738,13 @@ function handleForwardTargetKindChange(value: ForwardTargetKind): void {
   justify-content: space-between;
   margin-bottom: var(--space-1);
   color: var(--color-text);
-  font-size: 12px;
+  font-size: var(--font-size-caption);
   font-weight: 600;
 }
 
 .section-note {
   color: var(--color-text-muted);
-  font-size: 10px;
+  font-size: var(--font-size-2xs);
   font-weight: 400;
 }
 

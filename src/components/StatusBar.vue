@@ -139,7 +139,7 @@ const configText = computed(() =>
   background: var(--color-panel);
   color: var(--color-text-muted);
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: var(--font-size-small);
   line-height: 16px;
 }
 
@@ -270,6 +270,6 @@ b {
 
 .config-state {
   font-family: var(--font-ui);
-  font-size: 11px;
+  font-size: var(--font-size-small);
 }
 </style>

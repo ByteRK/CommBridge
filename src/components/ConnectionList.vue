@@ -89,7 +89,7 @@ function disconnect(connectionId: number): void {
       <li
         v-for="connection in connections"
         :key="connection.id"
-        class="connection-row"
+        class="card connection-row"
         :class="{ 'is-target': showTargetActions && isTarget(connection.id) }"
       >
         <div class="row-top">
@@ -136,12 +136,6 @@ function disconnect(connectionId: number): void {
   min-height: 0;
 }
 
-.empty {
-  margin: 0;
-  padding: var(--space-2) 0;
-  font-size: var(--font-size-small);
-}
-
 .connection-rows {
   list-style: none;
   display: flex;
@@ -156,9 +150,6 @@ function disconnect(connectionId: number): void {
   display: grid;
   gap: 2px;
   padding: var(--space-1) var(--space-2);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-sm);
-  background: var(--color-panel-alt);
 }
 
 .connection-row.is-target {
@@ -179,7 +170,7 @@ function disconnect(connectionId: number): void {
   text-overflow: ellipsis;
   white-space: nowrap;
   font-family: var(--font-mono);
-  font-size: 12px;
+  font-size: var(--font-size-caption);
 }
 
 .conn-state {
@@ -209,7 +200,7 @@ function disconnect(connectionId: number): void {
   gap: var(--space-2);
   color: var(--color-text-muted);
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: var(--font-size-small);
   min-width: 0;
 }
 
@@ -217,9 +208,9 @@ function disconnect(connectionId: number): void {
   margin-left: auto;
   padding: 0 4px;
   border: 1px solid var(--color-accent);
-  border-radius: 3px;
+  border-radius: var(--radius-xs);
   color: var(--color-accent);
-  font-size: 10px;
+  font-size: var(--font-size-2xs);
   line-height: 14px;
 }
 

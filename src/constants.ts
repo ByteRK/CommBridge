@@ -1,7 +1,7 @@
 // 前端常量：高频刷新间隔、配置持久化防抖、布局与字号等。
 
 /** UI 版本号（与 package.json / Cargo.toml / tauri.conf.json 保持一致）。 */
-export const APP_VERSION = '0.9.2';
+export const APP_VERSION = '1.0.0';
 
 /** 默认接收显示解析器名称（与后端 parser registry 保持一致）。 */
 export const DEFAULT_PARSER_NAME = 'passThrough';
