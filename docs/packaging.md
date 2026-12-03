@@ -89,7 +89,7 @@ npm run tauri build
 - Windows 额外打包 portable zip，macOS 额外打包 `.app.zip`。
 - 手动触发时不发布 Release，只保留 Actions artifact，便于验证。
 
-**已知限制**：托管的 macOS runner 在部分账号或时段会长时间排队（本次 v1.0.0 的两次运行中，macOS 作业排队超过 30 分钟仍未启动，Windows/Linux 已正常出包）。若某个 Release 缺少 macOS 资产，到 Actions 页面对该 tag 手动 `workflow_dispatch` 重跑即可，不需要改代码。`macos-14`（arm64 镜像）在部分账号下会直接报 `configuration ... is not supported`，因此 arm64 产物改在 `macos-13` 上交叉编译，无需 Apple 硬件。
+**已知限制（已实测）**：本仓库账号无法使用 GitHub 托管的 macOS runner。`macos-14` 直接报 `configuration 'macos-14-arm64-us-default' is not supported`；改用 `macos-13`、`macos-15`、`macos-latest` 后作业均无限期排队，而同一矩阵里的 Windows/Linux 作业在同一分钟内启动并成功。要产出 macOS 产物，需要二选一：① 为账号开通 macOS runner 额度（私有仓库按分钟计费，public 仓库免费但受账号策略限制）；② 添加一台 macOS 自托管 runner，把矩阵里的 `runs-on` 改为 `[self-hosted, macos]`。workflow 本身不需要改，arm64 已用 `--target aarch64-apple-darwin` 交叉编译覆盖，不依赖 Apple 硬件。
 
 ## 8. 图标
 
