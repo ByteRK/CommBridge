@@ -24,37 +24,36 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  setup:
+    name: plan
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+    steps:
+      - id: plan
+        shell: bash
+        run: |
+          WINDOWS='{"platform":"windows-latest","label":"windows-x64","args":"--bundles nsis","rust_targets":""}'
+          LINUX='{"platform":"ubuntu-22.04","label":"linux-x64","args":"--bundles appimage,deb","rust_targets":""}'
+          MAC_ARM='{"platform":"macos-13","label":"macos-arm64","args":"--target aarch64-apple-darwin --bundles app,dmg","rust_targets":"aarch64-apple-darwin"}'
+          MAC_X64='{"platform":"macos-13","label":"macos-x64","args":"--target x86_64-apple-darwin --bundles app,dmg","rust_targets":"x86_64-apple-darwin"}'
+          case "${{ inputs.platforms }}" in
+            windows) entries="$WINDOWS" ;;
+            linux) entries="$LINUX" ;;
+            macos) entries="$MAC_ARM,$MAC_X64" ;;
+            *) entries="$WINDOWS,$LINUX,$MAC_ARM,$MAC_X64" ;;
+          esac
+          echo "matrix={\"include\":[$entries]}" >> "$GITHUB_OUTPUT"
+
   build:
     name: ${{ matrix.label }}
+    needs: setup
     # 设置仓库变量 MACOS_RUNNER（例如 self-hosted）即可在自托管 macOS 机器上
     # 构建，无需改本文件；未设置时回退到 GitHub 托管的 macos-13。
     runs-on: ${{ matrix.platform == 'macos-13' && (vars.MACOS_RUNNER || 'macos-13') || matrix.platform }}
-    if: >-
-      github.event_name != 'workflow_dispatch' ||
-      inputs.platforms == 'all' ||
-      (inputs.platforms == 'windows' && matrix.platform == 'windows-latest') ||
-      (inputs.platforms == 'linux' && matrix.platform == 'ubuntu-22.04') ||
-      (inputs.platforms == 'macos' && startsWith(matrix.platform, 'macos'))
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - platform: windows-latest
-            label: windows-x64
-            args: --bundles nsis
-            rust_targets: ""
-          - platform: ubuntu-22.04
-            label: linux-x64
-            args: --bundles appimage,deb
-            rust_targets: ""
-          - platform: macos-13
-            label: macos-arm64
-            args: --target aarch64-apple-darwin --bundles app,dmg
-            rust_targets: aarch64-apple-darwin
-          - platform: macos-13
-            label: macos-x64
-            args: --target x86_64-apple-darwin --bundles app,dmg
-            rust_targets: x86_64-apple-darwin
+      matrix: ${{ fromJSON(needs.setup.outputs.matrix) }}
     steps:
       - uses: actions/checkout@v4
 
