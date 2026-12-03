@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, nextTick, ref, watch } from 'vue';
 import AppSelect from './AppSelect.vue';
 import type { SelectOption } from './select';
 import type {
@@ -9,6 +9,7 @@ import type {
   SendTarget,
 } from '../types/ipc';
 import { formatLabel } from '../utils/format';
+import { countSignificantCharsBefore, formatHexText, caretAfterSignificantChars } from '../utils/hex';
 import { sendTargetFromKey, sendTargetKey, sendTargetLabel } from '../utils/sendTarget';
 
 const props = defineProps<{
@@ -22,26 +23,24 @@ const props = defineProps<{
   isSending: boolean;
   error: string;
   info: string;
-  /** 串口转发开启时的提示；未开启为空串（不渲染）。 */
-  forwardHint: string;
+  autoSendEnabled: boolean;
+  autoSendIntervalMs: number;
 }>();
 
 const emit = defineEmits<{
   (event: 'content-change', value: string): void;
-  (event: 'format-change', value: DisplayFormat): void;
   (event: 'line-ending-change', value: LineEnding): void;
   (event: 'target-change', target: SendTarget): void;
   (event: 'send'): void;
+  (event: 'auto-send-toggle', enabled: boolean): void;
+  (event: 'auto-send-interval-change', intervalMs: number): void;
 }>();
+
+const textareaRef = ref<HTMLTextAreaElement | null>(null);
+let composing = false;
 
 const targetKey = computed(() => sendTargetKey(props.target));
 const targetText = computed(() => sendTargetLabel(props.target, props.connections));
-
-const formatOptions: SelectOption<DisplayFormat>[] = [
-  { value: 'ascii', label: 'ASCII' },
-  { value: 'utf8', label: 'UTF-8' },
-  { value: 'hex', label: 'HEX' },
-];
 
 const lineEndingOptions: SelectOption<LineEnding>[] = [
   { value: 'none', label: '无' },
@@ -66,18 +65,44 @@ const targetOptions = computed<SelectOption<string>[]>(() => {
   return options;
 });
 
-const placeholder = computed(() =>
-  props.format === 'hex'
-    ? 'HEX：空格分隔十六进制，如 01 02 0A；Ctrl+Enter 发送'
-    : '输入发送内容；Ctrl+Enter 发送',
-);
+const placeholder = '输入发送内容';
 
-function handleInput(event: Event): void {
-  emit('content-change', (event.target as HTMLTextAreaElement).value);
+/** HEX 模式下实时规范化：大写 + 每字节空格，并尽量保持光标位置。 */
+function applyHexDraft(value: string, caret: number): void {
+  const significant = countSignificantCharsBefore(value, caret);
+  const formatted = formatHexText(value);
+  emit('content-change', formatted);
+  void nextTick(() => {
+    const element = textareaRef.value;
+    if (!element || element.value !== formatted) {
+      return;
+    }
+    const position = caretAfterSignificantChars(formatted, significant);
+    element.setSelectionRange(position, position);
+  });
 }
 
-function handleFormatChange(value: DisplayFormat): void {
-  emit('format-change', value);
+function handleInput(event: Event): void {
+  const element = event.target as HTMLTextAreaElement;
+  if (props.format === 'hex' && !composing) {
+    applyHexDraft(element.value, element.selectionStart ?? element.value.length);
+    return;
+  }
+  emit('content-change', element.value);
+}
+
+function handleCompositionStart(): void {
+  composing = true;
+}
+
+function handleCompositionEnd(event: CompositionEvent): void {
+  composing = false;
+  const element = event.target as HTMLTextAreaElement;
+  if (props.format === 'hex') {
+    applyHexDraft(element.value, element.selectionStart ?? element.value.length);
+  } else {
+    emit('content-change', element.value);
+  }
 }
 
 function handleLineEndingChange(value: LineEnding): void {
@@ -88,12 +113,33 @@ function handleTargetChange(value: string): void {
   emit('target-change', sendTargetFromKey(value));
 }
 
+function handleAutoSendToggle(event: Event): void {
+  emit('auto-send-toggle', (event.target as HTMLInputElement).checked);
+}
+
+function handleAutoSendInterval(event: Event): void {
+  const parsed = Number((event.target as HTMLInputElement).value);
+  if (Number.isFinite(parsed)) {
+    emit('auto-send-interval-change', parsed);
+  }
+}
+
 function requestSend(): void {
   if (props.isSending || !props.isOpen) {
     return;
   }
   emit('send');
 }
+
+// 顶栏切到 HEX 时，把已有发送内容也规范成大写+空格视图。
+watch(
+  () => props.format,
+  (next, previous) => {
+    if (next === 'hex' && previous !== 'hex' && props.content.trim() !== '') {
+      emit('content-change', formatHexText(props.content));
+    }
+  },
+);
 </script>
 
 <template>
@@ -101,38 +147,6 @@ function requestSend(): void {
     <div class="panel-head send-head">
       <h3>发送</h3>
       <span class="send-meta">
-        <span class="format-tag">{{ formatLabel(format) }}</span>
-        <span class="target-label" :title="`发送目标：${targetText}`">目标：{{ targetText }}</span>
-      </span>
-    </div>
-
-    <textarea
-      class="send-input"
-      spellcheck="false"
-      :value="content"
-      :placeholder="placeholder"
-      @input="handleInput"
-      @keydown.ctrl.enter.prevent="requestSend"
-      @keydown.meta.enter.prevent="requestSend"
-    />
-
-    <p v-if="forwardHint" class="forward-hint" :title="forwardHint">
-      {{ forwardHint }}
-    </p>
-
-    <div class="send-footer">
-      <div class="send-options">
-        <label class="option">
-          格式
-          <AppSelect
-            class="format-select"
-            compact
-            :model-value="format"
-            :options="formatOptions"
-            aria-label="发送格式"
-            @update:model-value="handleFormatChange"
-          />
-        </label>
         <label class="option">
           行尾
           <AppSelect
@@ -144,7 +158,7 @@ function requestSend(): void {
             @update:model-value="handleLineEndingChange"
           />
         </label>
-        <label class="option option-target">
+        <label class="option option-target" v-tip="`发送目标：${targetText}`">
           目标
           <AppSelect
             class="target-select"
@@ -155,16 +169,53 @@ function requestSend(): void {
             @update:model-value="handleTargetChange"
           />
         </label>
-      </div>
-      <div class="submit-row">
-        <span v-if="error" class="error submit-status" :title="error">{{ error }}</span>
-        <span v-else-if="info" class="send-info submit-status" :title="info">{{ info }}</span>
-        <span v-else-if="!isOpen" class="muted submit-status">通道未打开</span>
-        <span v-else class="spacer" />
-        <button class="primary" :disabled="isSending || !isOpen" @click="requestSend">
-          {{ isSending ? '发送中…' : '发送' }}
-        </button>
-      </div>
+        <span class="format-tag" v-tip="`当前格式：${formatLabel(format)}`">
+          {{ formatLabel(format) }}
+        </span>
+      </span>
+    </div>
+
+    <textarea
+      ref="textareaRef"
+      class="send-input"
+      spellcheck="false"
+      :value="content"
+      :placeholder="placeholder"
+      @input="handleInput"
+      @compositionstart="handleCompositionStart"
+      @compositionend="handleCompositionEnd"
+      @keydown.ctrl.enter.prevent="requestSend"
+      @keydown.meta.enter.prevent="requestSend"
+    />
+
+    <div class="send-footer">
+      <label class="auto-send" v-tip="'按固定间隔自动发送当前内容，关闭通道时自动停止'">
+        <input
+          type="checkbox"
+          :checked="autoSendEnabled"
+          aria-label="自动定时发送"
+          @change="handleAutoSendToggle"
+        />
+        定时
+      </label>
+      <input
+        class="interval-input"
+        type="number"
+        min="100"
+        step="100"
+        :value="autoSendIntervalMs"
+        :disabled="!autoSendEnabled"
+        aria-label="定时发送间隔（毫秒）"
+        @change="handleAutoSendInterval"
+      />
+      <span class="interval-unit">ms</span>
+      <span v-if="error" class="error submit-status" v-tip="error">{{ error }}</span>
+      <span v-else-if="info" class="send-info submit-status" v-tip="info">{{ info }}</span>
+      <span v-else-if="!isOpen" class="muted submit-status">通道未打开</span>
+      <span v-else class="spacer" />
+      <button class="primary send-button" :disabled="isSending || !isOpen" @click="requestSend">
+        {{ isSending ? '发送中…' : '发送（Ctrl+Enter）' }}
+      </button>
     </div>
   </section>
 </template>
@@ -172,35 +223,30 @@ function requestSend(): void {
 <style scoped>
 .send-panel {
   display: flex;
-  flex: 0 0 210px;
+  flex: 0 0 196px;
   flex-direction: column;
   min-height: 0;
   border-top: 1px solid var(--color-border);
 }
 
 .send-head {
+  gap: var(--space-2);
   padding: 4px var(--space-2);
   border-bottom: 1px solid var(--color-border);
 }
 
 .send-meta {
   display: flex;
+  flex: 1;
   align-items: center;
+  justify-content: flex-end;
   gap: var(--space-2);
   min-width: 0;
 }
 
-.target-label {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--color-text-muted);
-  font-size: var(--font-size-small);
-}
-
 .send-input {
   flex: 1;
-  min-height: 60px;
+  min-height: 56px;
   margin: 0;
   padding: var(--space-2);
   border: 0;
@@ -214,30 +260,16 @@ function requestSend(): void {
 }
 
 .send-footer {
-  display: grid;
-  gap: 4px;
-  padding: 4px var(--space-2) 6px;
-  border-top: 1px solid var(--color-border);
-}
-
-.forward-hint {
-  margin: 0;
-  padding: 2px var(--space-2);
-  overflow: hidden;
-  border-top: 1px solid var(--color-border);
-  background: rgba(74, 158, 255, 0.06);
-  color: var(--color-accent-weak);
-  font-size: 11px;
-  line-height: 16px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.send-options {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
-  gap: 2px var(--space-2);
+  gap: var(--space-2);
+  min-height: 30px;
+  padding: 3px var(--space-2) 5px;
+  border-top: 1px solid var(--color-border);
+}
+
+.format-tag {
+  flex: none;
 }
 
 .option {
@@ -249,17 +281,14 @@ function requestSend(): void {
   white-space: nowrap;
 }
 
-.format-select {
-  width: 76px;
-}
-
 .ending-select {
-  width: 66px;
+  width: 64px;
 }
 
 .option-target {
   flex: 1;
-  min-width: 130px;
+  min-width: 120px;
+  max-width: 260px;
 }
 
 .target-select {
@@ -267,11 +296,29 @@ function requestSend(): void {
   min-width: 0;
 }
 
-.submit-row {
-  display: flex;
+.auto-send {
+  display: inline-flex;
+  flex: none;
   align-items: center;
-  gap: var(--space-2);
-  min-height: 24px;
+  gap: 4px;
+  color: var(--color-text-muted);
+  font-size: var(--font-size-small);
+  white-space: nowrap;
+}
+
+.interval-input {
+  flex: none;
+  width: 72px;
+  padding: 2px 4px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+
+.interval-unit {
+  flex: none;
+  margin-left: -2px;
+  color: var(--color-text-muted);
+  font-size: 10px;
 }
 
 .submit-status {
@@ -285,5 +332,9 @@ function requestSend(): void {
 .send-info {
   color: var(--color-success);
   font-size: var(--font-size-small);
+}
+
+.send-button {
+  flex: none;
 }
 </style>

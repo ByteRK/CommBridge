@@ -217,6 +217,7 @@ export function draftToTransportConfig(
         kind,
         bindAddress: draft.tcpBindAddress.trim(),
         listenPort: clampInt(draft.tcpListenPort, 1, 65535, 9001),
+        maxConnections: null,
       };
     case 'udp':
       return {
@@ -326,6 +327,7 @@ export function draftToForwardConfig(draft: TransportDraft): ForwardConfig | nul
         kind: 'tcpServer',
         bindAddress: draft.forwardServerBindAddress.trim(),
         listenPort: clampInt(draft.forwardServerListenPort, 1, 65535, 7001),
+        maxConnections: 1,
       },
     };
   }

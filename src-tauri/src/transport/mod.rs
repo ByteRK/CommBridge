@@ -33,11 +33,12 @@ pub struct ConnectionInfo {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum SendTarget {
-    /// The only / currently active connection of the transport.
+    /// Client transports: the channel's active peer. TCP server with multiple
+    /// clients: send to every connection (the UI switches to Broadcast).
     Active,
     /// A specific server-side connection id.
     Connection(ConnectionId),
-    /// All server-side connections (at most one under the single-connection rule).
+    /// All server-side connections.
     Broadcast,
 }
 

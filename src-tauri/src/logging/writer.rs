@@ -110,12 +110,11 @@ pub fn render_line(record: &LogRecord, options: &LogOptions, now: &DateTime<Loca
     output
 }
 
-/// Owns one open log file for the current date inside the instance directory.
+/// Owns one log file named with the run start time inside the instance directory.
 pub struct LogSession {
     instance_dir: PathBuf,
     options: LogOptions,
-    current_date: Option<String>,
-    file: Option<BufWriter<File>>,
+    file: BufWriter<File>,
 }
 
 impl LogSession {
@@ -134,11 +133,24 @@ impl LogSession {
                 format!("创建日志目录 {} 失败: {error}", instance_dir.display()),
             )
         })?;
+        let stamp = local_time(startup_ms)
+            .format("%Y%m%d-%H%M%S-%3f")
+            .to_string();
+        let path = instance_dir.join(format!("{LOG_FILE_PREFIX}{stamp}.log"));
+        let file = OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&path)
+            .map_err(|error| {
+                AppError::new(
+                    ErrorCode::LogWriteFailed,
+                    format!("打开日志文件 {} 失败: {error}", path.display()),
+                )
+            })?;
         Ok(Self {
             instance_dir,
             options,
-            current_date: None,
-            file: None,
+            file: BufWriter::new(file),
         })
     }
 
@@ -152,43 +164,17 @@ impl LogSession {
 
     pub fn write(&mut self, record: &LogRecord) -> Result<(), AppError> {
         let now = local_time(record.received_at_ms);
-        let date = now.format("%Y%m%d").to_string();
-        if self.current_date.as_deref() != Some(date.as_str()) {
-            self.rotate_to(&date)?;
-        }
         let line = render_line(record, &self.options, &now);
-        let Some(file) = self.file.as_mut() else {
-            return Err(AppError::new(ErrorCode::LogWriteFailed, "日志文件未打开"));
-        };
-        file.write_all(line.as_bytes())
-            .and_then(|()| file.flush())
+        self.file
+            .write_all(line.as_bytes())
+            .and_then(|()| self.file.flush())
             .map_err(|error| {
                 AppError::new(ErrorCode::LogWriteFailed, format!("写入日志失败: {error}"))
             })
     }
 
     pub fn flush(&mut self) {
-        if let Some(file) = self.file.as_mut() {
-            let _ = file.flush();
-        }
-    }
-
-    fn rotate_to(&mut self, date: &str) -> Result<(), AppError> {
-        self.flush();
-        let path = self.instance_dir.join(format!("{LOG_FILE_PREFIX}{date}.log"));
-        let file = OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(&path)
-            .map_err(|error| {
-                AppError::new(
-                    ErrorCode::LogWriteFailed,
-                    format!("打开日志文件 {} 失败: {error}", path.display()),
-                )
-            })?;
-        self.file = Some(BufWriter::new(file));
-        self.current_date = Some(date.to_string());
-        Ok(())
+        let _ = self.file.flush();
     }
 }
 
@@ -228,7 +214,10 @@ mod tests {
             .single()
             .expect("local time");
         let line = render_line(&record("hello\nworld"), &LogOptions::default(), &now);
-        assert!(line.starts_with(&format!("[{}] [RX] [PRIMARY] [conn:0] [ASCII] hello\n", now.format("%H:%M:%S%.3f"))));
+        assert!(line.starts_with(&format!(
+            "[{}] [RX] [PRIMARY] [conn:0] [ASCII] hello\n",
+            now.format("%Y-%m-%d %H:%M:%S%.3f")
+        )));
         assert!(line.contains("\n    world\n"));
     }
 
@@ -280,6 +269,12 @@ mod tests {
             .iter()
             .find(|name| name.starts_with("traffic-") && name.ends_with(".log"))
             .expect("traffic log file");
+        // traffic-YYYYMMDD-HHmmss-SSS.log uses the run start time, not just a date.
+        assert_eq!(
+            log_file.split('-').count(),
+            4,
+            "log file should include date, time and milliseconds: {log_file}"
+        );
         let mut text = String::new();
         std::fs::File::open(instance.join(log_file))
             .expect("open log file")

@@ -15,6 +15,7 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   (event: 'window-error', message: string): void;
+  (event: 'about'): void;
 }>();
 
 const isMaximized = ref(false);
@@ -88,23 +89,24 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <header
-    class="titlebar"
-    data-tauri-drag-region="deep"
-    :title="props.theme === 'dark' ? 'CommBridge · 深色主题' : 'CommBridge · 浅色主题'"
-  >
-    <div class="titlebar-brand" data-tauri-drag-region="deep">
+  <header class="titlebar" data-tauri-drag-region="deep">
+    <button
+      type="button"
+      class="titlebar-brand"
+      aria-label="关于 CommBridge"
+      @click="emit('about')"
+    >
       <span class="brand-dot" :data-theme="props.theme" aria-hidden="true" />
       <span class="brand-name">CommBridge</span>
       <span class="brand-version">v{{ APP_VERSION }}</span>
-    </div>
+    </button>
     <span class="titlebar-spacer" data-tauri-drag-region="deep" />
     <div class="window-controls">
       <button
         type="button"
         class="window-btn"
         aria-label="最小化窗口"
-        title="最小化"
+        v-tip="'最小化'"
         @click="handleMinimize"
       >
         <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true">
@@ -115,7 +117,7 @@ onUnmounted(() => {
         type="button"
         class="window-btn"
         :aria-label="isMaximized ? '还原窗口' : '最大化窗口'"
-        :title="isMaximized ? '还原' : '最大化'"
+        v-tip="isMaximized ? '还原' : '最大化'"
         @click="handleToggleMaximize"
       >
         <svg v-if="!isMaximized" viewBox="0 0 16 16" width="12" height="12" aria-hidden="true">
@@ -153,7 +155,7 @@ onUnmounted(() => {
         type="button"
         class="window-btn close"
         aria-label="关闭窗口"
-        title="关闭"
+        v-tip="'关闭'"
         @click="handleClose"
       >
         <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true">
@@ -187,6 +189,23 @@ onUnmounted(() => {
   align-items: center;
   gap: 6px;
   min-width: 0;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.titlebar-brand:hover .brand-name {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.titlebar-brand:focus-visible {
+  outline: 1px solid var(--color-accent);
+  outline-offset: 2px;
 }
 
 .brand-dot {

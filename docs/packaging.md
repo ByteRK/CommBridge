@@ -25,17 +25,17 @@ WebView2 Runtime（现代 Win10/11 通常已预装；未安装时 Tauri 安装�
 ```powershell
 npm install
 npm run tauri build -- --no-bundle
-# 产物：src-tauri/target/release/commbridge.exe
+# 产物：src-tauri/target/release/CommBridge.exe（mainBinaryName 指定）
 ```
 
 - 单文件即用，无需安装；把 exe 放到可写目录（如 `D:\Tools\CommBridge\`）。
 - 运行依赖系统 WebView2 Runtime；Windows 10 1803+ / Windows 11 默认自带。
-- 首次运行会在 exe 同级创建：
-  - `webview-profile/`（WebView2 用户数据，避免 `%LOCALAPPDATA%` 权限问题）
-  - `commbridge.config.json`（配置；目录不可写时仅内存）
-  - `commbridge.history.jsonl`（固定发送历史；仅固定项）
-  - `logs/`（若在 UI 中启用日志并选择该目录）
-- exe 目录只读（如 `Program Files`）时，配置/历史/日志退化为内存或不可用，
+- 首次运行会在 exe 同级创建 `data/`（可写时），运行数据都放在其中：
+  - `data/webview-profile/`（WebView2 用户数据，避免 `%LOCALAPPDATA%` 权限问题）
+  - `data/commbridge.config.json`（配置与常用指令；目录不可写时仅内存）
+  - `data/logs/`（默认日志目录；按实例与启动时间生成日志文件）
+- 旧版本放在根目录的配置、`logs/` 与 `webview-profile/` 会自动迁移到 `data/`。
+- exe 目录只读（如 `Program Files`）时，配置/日志退化为内存或不可用，
   建议整个目录复制到用户可写路径。
 - 体积预期：约 10–25 MB（LTO + opt-level="s" + strip）。
 

@@ -87,6 +87,48 @@ fn default_parser_name() -> String {
     DEFAULT_PARSER.to_string()
 }
 
+/// One reusable composer command. `content` is inserted into the send box as-is;
+/// `note` is a free-form remark shown in the command list.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CommandItem {
+    pub id: u64,
+    pub content: String,
+    #[serde(default)]
+    pub note: String,
+}
+
+impl Default for CommandItem {
+    fn default() -> Self {
+        Self {
+            id: 0,
+            content: String::new(),
+            note: String::new(),
+        }
+    }
+}
+
+/// User-defined command group. Groups and items are ordered by their position
+/// in the vectors; the UI provides move-up/move-down controls.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CommandGroup {
+    pub id: u64,
+    pub name: String,
+    #[serde(default)]
+    pub items: Vec<CommandItem>,
+}
+
+impl Default for CommandGroup {
+    fn default() -> Self {
+        Self {
+            id: 0,
+            name: String::new(),
+            items: Vec::new(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AppConfig {
@@ -100,6 +142,9 @@ pub struct AppConfig {
     #[serde(default)]
     pub log: LogConfig,
     pub ui: UiConfig,
+    /// Reusable send commands (replaces the old automatic send history).
+    #[serde(default)]
+    pub commands: Vec<CommandGroup>,
 }
 
 impl Default for AppConfig {
@@ -111,6 +156,7 @@ impl Default for AppConfig {
             parser: default_parser_name(),
             log: LogConfig::default(),
             ui: UiConfig::default(),
+            commands: Vec::new(),
         }
     }
 }

@@ -72,7 +72,7 @@ function disconnect(connectionId: number): void {
         class="ghost small"
         :class="{ active: isBroadcast }"
         :disabled="!supportsConnections"
-        title="把发送目标切换为“全部连接”"
+        v-tip="'把发送目标切换为“全部连接”'"
         @click="toggleBroadcast"
       >
         全部连接
@@ -93,7 +93,7 @@ function disconnect(connectionId: number): void {
         :class="{ 'is-target': showTargetActions && isTarget(connection.id) }"
       >
         <div class="row-top">
-          <span class="conn-label" :title="connection.label">{{ connection.label }}</span>
+          <span class="conn-label" v-tip="connection.label">{{ connection.label }}</span>
           <span class="conn-state" :data-state="connection.state">
             <span class="state-icon">{{ connectionStateIcon(connection.state) }}</span>
             {{ connectionStateLabel(connection.state) }}
@@ -110,7 +110,7 @@ function disconnect(connectionId: number): void {
             class="ghost small"
             :class="{ active: isTarget(connection.id) }"
             :disabled="!isOpen"
-            title="把发送目标设为该连接"
+            v-tip="'把发送目标设为该连接'"
             @click="selectTarget(connection.id)"
           >
             发送到此处

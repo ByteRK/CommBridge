@@ -133,15 +133,40 @@ input[type="number"] {
   font-family: var(--font-mono);
 }
 
+/* 自绘复选框：避免系统默认控件与整体主题不一致。 */
 input[type="checkbox"] {
+  flex: none;
   width: 14px;
   height: 14px;
   margin: 0;
   padding: 0;
-  border: 0;
-  border-radius: 2px;
-  background: transparent;
-  accent-color: var(--color-accent);
+  border: 1px solid var(--color-border-strong);
+  border-radius: 3px;
+  background-color: var(--color-bg);
+  background-repeat: no-repeat;
+  background-position: center;
+  background-size: 10px 10px;
+  appearance: none;
+  -webkit-appearance: none;
+  cursor: pointer;
+  transition:
+    background-color 0.08s linear,
+    border-color 0.08s linear;
+}
+
+input[type="checkbox"]:hover:not(:disabled) {
+  border-color: var(--color-accent);
+}
+
+input[type="checkbox"]:checked {
+  border-color: var(--color-accent);
+  background-color: var(--color-accent);
+  background-image: url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M2 6.2 4.8 9 10 3.2' fill='none' stroke='%23102030' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+}
+
+input[type="checkbox"]:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
 }
 
 input:focus,
@@ -247,4 +272,64 @@ button.ghost.active {
   font-size: 12px;
   font-weight: 600;
   letter-spacing: 0.02em;
+}
+
+/* v-tip 指令生成的统一悬浮提示；替代原生 title 浮窗。 */
+.app-tooltip {
+  position: fixed;
+  z-index: 2000;
+  width: max-content;
+  max-width: min(380px, calc(100vw - 16px));
+  padding: 4px 8px;
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--color-panel);
+  box-shadow: var(--shadow-popover);
+  color: var(--color-text);
+  font-family: var(--font-ui);
+  font-size: var(--font-size-small);
+  font-weight: 400;
+  line-height: 1.45;
+  text-align: left;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+  pointer-events: none;
+  opacity: 0;
+  transform: translateY(2px);
+  transition:
+    opacity 0.08s ease,
+    transform 0.08s ease;
+}
+
+.app-tooltip.is-visible {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+.app-tooltip::after {
+  content: "";
+  position: absolute;
+  left: var(--tip-arrow-left, 50%);
+  width: 6px;
+  height: 6px;
+  margin-left: -3px;
+  border-right: 1px solid var(--color-border-strong);
+  border-bottom: 1px solid var(--color-border-strong);
+  background: var(--color-panel);
+}
+
+.app-tooltip[data-placement="top"]::after {
+  bottom: -4px;
+  transform: rotate(45deg);
+}
+
+.app-tooltip[data-placement="bottom"]::after {
+  top: -4px;
+  transform: rotate(225deg);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .app-tooltip {
+    transition: none;
+  }
 }

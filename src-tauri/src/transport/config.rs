@@ -68,6 +68,10 @@ pub struct TcpClientConfig {
 pub struct TcpServerConfig {
     pub bind_address: String,
     pub listen_port: u16,
+    /// `None` allows unlimited clients (normal TCP server). Serial-forwarding
+    /// passthrough sets `Some(1)` so its original single-device rule is kept.
+    #[serde(default)]
+    pub max_connections: Option<usize>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -204,11 +208,13 @@ mod tests {
             target: super::TcpServerConfig {
                 bind_address: "0.0.0.0".to_string(),
                 listen_port: 9001,
+                max_connections: Some(1),
             },
         };
         let tcp_source = TransportConfig::TcpServer(super::TcpServerConfig {
             bind_address: "0.0.0.0".to_string(),
             listen_port: 9002,
+            max_connections: None,
         });
         assert!(forward.validate_against(&tcp_source).is_err());
         let serial_source = TransportConfig::Serial(serial("COM4"));

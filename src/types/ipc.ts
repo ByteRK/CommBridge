@@ -31,6 +31,8 @@ export interface TcpServerConfig {
   kind: 'tcpServer';
   bindAddress: string;
   listenPort: number;
+  /** null/缺省表示不限制连接数；串口转发服务端固定为 1。 */
+  maxConnections?: number | null;
 }
 
 export interface UdpConfig {
@@ -209,20 +211,24 @@ export interface LogState {
   error: string | null;
 }
 
-export interface HistoryEntry {
+/** 常用指令条目：点击回填发送框，备注只用于列表展示。 */
+export interface CommandItem {
   id: number;
   content: string;
-  format: DisplayFormat;
-  targetLabel: string;
-  sentAtMs: number;
-  isPinned: boolean;
-  bytesWritten: number;
+  note: string;
 }
 
-export interface HistoryView {
-  entries: HistoryEntry[];
-  isPersistenceEnabled: boolean;
-  error: string | null;
+/** 常用指令分组；数组顺序即显示/发送排序。 */
+export interface CommandGroup {
+  id: number;
+  name: string;
+  items: CommandItem[];
+}
+
+/** 本机网卡地址（用于服务端监听地址下拉）。 */
+export interface LocalAddress {
+  address: string;
+  interface: string;
 }
 
 export interface ParserInfo {
@@ -237,6 +243,8 @@ export interface AppConfig {
   parser: string;
   log: LogConfig;
   ui: UiConfig;
+  /** 常用指令（替代原发送历史）。旧配置缺失时按空列表处理。 */
+  commands: CommandGroup[];
 }
 
 export interface ConfigView {

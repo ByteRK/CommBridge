@@ -1,19 +1,20 @@
 <script setup lang="ts">
 import { computed } from 'vue';
-import type { ChannelStats, ChannelState, DisplayFormat, LogState } from '../types/ipc';
+import type { ChannelStats, ChannelState, LogState } from '../types/ipc';
 import {
   channelStateIcon,
   channelStateLabel,
   formatByteCount,
-  formatLabel,
 } from '../utils/format';
 
 const props = defineProps<{
   stats: ChannelStats;
-  format: DisplayFormat;
   state: ChannelState;
   connectionCount: number;
+  supportsConnections: boolean;
   persistenceEnabled: boolean;
+  /** 配置文件路径，用于“配置：已持久化”的悬浮说明。 */
+  configPath: string;
   forwardActive: boolean;
   forwardState: ChannelState;
   forwardStats: ChannelStats;
@@ -21,7 +22,8 @@ const props = defineProps<{
 }>();
 
 const emit = defineEmits<{
-  (event: 'retry-log'): void;
+  (event: 'open-buffer-settings'): void;
+  (event: 'open-log-settings'): void;
 }>();
 
 const bufferPercent = computed(() => {
@@ -43,13 +45,29 @@ const bufferLevel = computed(() => {
 
 const bufferText = computed(
   () =>
-    `${formatByteCount(props.stats.bufferBytes)} / ${formatByteCount(props.stats.bufferLimitBytes)}`,
+    `接收缓冲：${formatByteCount(props.stats.bufferBytes)} / ${formatByteCount(props.stats.bufferLimitBytes)}（${bufferPercent.value}%）\n点击设置缓冲上限`,
+);
+
+const logText = computed(() => {
+  if (props.logState.isActive) {
+    return `日志记录中：${props.logState.directory ?? ''}\n点击打开日志设置`;
+  }
+  if (props.logState.error) {
+    return `日志写入失败：${props.logState.error}\n点击打开日志设置并重试`;
+  }
+  return '日志未开启\n点击打开日志设置';
+});
+
+const configText = computed(() =>
+  props.persistenceEnabled
+    ? `配置已持久化\n${props.configPath || 'commbridge.config.json'}`
+    : '配置目录不可写，本次仅内存保存',
 );
 </script>
 
 <template>
   <footer class="status-bar">
-    <span class="status-state" :data-state="state" :title="channelStateLabel(state)">
+    <span class="status-state" :data-state="state" v-tip="channelStateLabel(state)">
       <span class="state-icon">{{ channelStateIcon(state) }}</span>
       {{ channelStateLabel(state) }}
     </span>
@@ -59,18 +77,25 @@ const bufferText = computed(
     <span class="speed">↓ {{ formatByteCount(stats.rxBytesPerSecond) }}/s</span>
     <span class="speed">↑ {{ formatByteCount(stats.txBytesPerSecond) }}/s</span>
     <span class="sep" />
-    <span :title="`接收缓冲：${bufferText}`">缓冲 {{ bufferPercent }}%</span>
-    <span class="buffer-meter" :data-level="bufferLevel" :title="bufferText">
-      <span class="buffer-fill" :style="{ width: `${bufferPercent}%` }" />
-    </span>
-    <span>格式 {{ formatLabel(format) }}</span>
-    <span>连接 {{ connectionCount }}</span>
+    <button
+      type="button"
+      class="status-button buffer-button"
+      aria-label="设置接收缓冲上限"
+      v-tip="bufferText"
+      @click="emit('open-buffer-settings')"
+    >
+      <span>缓冲 {{ bufferPercent }}%</span>
+      <span class="buffer-meter" :data-level="bufferLevel" aria-hidden="true">
+        <span class="buffer-fill" :style="{ width: `${bufferPercent}%` }" />
+      </span>
+    </button>
+    <span v-if="supportsConnections">连接 {{ connectionCount }}</span>
     <template v-if="forwardActive">
       <span class="sep" />
       <span
         class="fwd-status"
         :data-state="forwardState"
-        :title="`转发通道：${channelStateLabel(forwardState)}`"
+        v-tip="`转发通道：${channelStateLabel(forwardState)}`"
       >
         <span class="state-icon">{{ channelStateIcon(forwardState) }}</span> FWD
         {{ channelStateLabel(forwardState) }}
@@ -82,25 +107,22 @@ const bufferText = computed(
     </template>
     <span class="sep" />
     <button
-      v-if="!logState.isActive && logState.error"
-      class="log-status log-error"
-      :title="`日志写入失败：${logState.error}（点击重试）`"
-      @click="emit('retry-log')"
+      type="button"
+      class="status-button log-status"
+      :class="{
+        'log-on': logState.isActive,
+        'log-error': !logState.isActive && logState.error,
+      }"
+      aria-label="打开日志设置"
+      v-tip="logText"
+      @click="emit('open-log-settings')"
     >
-      <span class="state-icon">▲</span> 日志 错误
+      <span class="state-icon">{{ logState.isActive ? '●' : logState.error ? '▲' : '○' }}</span>
+      日志
+      {{ logState.isActive ? '开' : logState.error ? '错误' : '关' }}
     </button>
-    <span
-      v-else-if="logState.isActive"
-      class="log-status log-on"
-      :title="logState.directory ? `日志目录：${logState.directory}` : '日志记录中'"
-    >
-      <span class="state-icon">●</span> 日志 开
-    </span>
-    <span v-else class="log-status" title="日志未开启（左栏可开启自动保存）">
-      <span class="state-icon">○</span> 日志 关
-    </span>
     <span class="spacer" />
-    <span class="muted" :title="persistenceEnabled ? '配置写入 exe 同级 commbridge.config.json' : '配置目录不可写，本次仅内存保存'">
+    <span class="muted config-state" v-tip="configText">
       {{ persistenceEnabled ? '配置：已持久化' : '配置：仅内存' }}
     </span>
   </footer>
@@ -187,6 +209,28 @@ b {
   color: var(--color-text-muted);
 }
 
+.status-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  line-height: inherit;
+  cursor: pointer;
+}
+
+.status-button:hover {
+  color: var(--color-text);
+}
+
+.status-button:focus-visible {
+  outline: 1px solid var(--color-accent);
+  outline-offset: 1px;
+}
+
 .buffer-meter {
   display: inline-block;
   width: 54px;
@@ -211,28 +255,21 @@ b {
   background: var(--color-danger);
 }
 
-.log-status {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-}
-
 .log-status.log-on {
   color: var(--color-success);
 }
 
 .log-status.log-error {
-  padding: 0;
-  border: 0;
-  background: transparent;
   color: var(--color-danger);
-  font-family: inherit;
-  font-size: inherit;
   text-decoration: underline dotted;
-  cursor: pointer;
 }
 
 .log-status.log-error:hover {
   text-decoration: underline;
+}
+
+.config-state {
+  font-family: var(--font-ui);
+  font-size: 11px;
 }
 </style>

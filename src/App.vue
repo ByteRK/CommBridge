@@ -2,11 +2,14 @@
 import { computed, onMounted, onUnmounted, reactive, ref, shallowRef, watch } from 'vue';
 import type { Channel } from '@tauri-apps/api/core';
 import type { UnlistenFn } from '@tauri-apps/api/event';
+import AboutDialog from './components/AboutDialog.vue';
 import AppSelect from './components/AppSelect.vue';
+import BufferSettingsDialog from './components/BufferSettingsDialog.vue';
+import CommandEditorDialog from './components/CommandEditorDialog.vue';
+import CommandPanel from './components/CommandPanel.vue';
 import ConnectionList from './components/ConnectionList.vue';
 import ForwardPanel from './components/ForwardPanel.vue';
-import HistoryPanel from './components/HistoryPanel.vue';
-import LogPanel from './components/LogPanel.vue';
+import LogSettingsDialog from './components/LogSettingsDialog.vue';
 import ReceivePanel from './components/ReceivePanel.vue';
 import SendPanel from './components/SendPanel.vue';
 import StatusBar from './components/StatusBar.vue';
@@ -31,6 +34,8 @@ import {
   LEFT_COLUMN_MAX_PX,
   LEFT_COLUMN_MIN_PX,
   LOG_OPTIONS_DEBOUNCE_MS,
+  LOG_TIMESTAMP_FORMAT_DEFAULT,
+  LOG_TIMESTAMP_FORMAT_LEGACY,
   MIB_BYTES,
   RIGHT_COLUMN_MAX_PX,
   RIGHT_COLUMN_MIN_PX,
@@ -45,20 +50,17 @@ import { DisplayBuffer, type DisplayBlock } from './display/displayBuffer';
 import {
   attachDataChannel,
   clearBuffer,
-  clearHistory,
   closeChannel,
   createDataChannel,
-  deleteHistory,
   disconnectConnection,
   getStats,
-  listHistory,
+  listLocalAddresses,
   listParsers,
   listSerialPorts,
   loadConfig,
   onAppNotice,
   onChannelStateChanged,
   onConnectionListChanged,
-  onHistoryChanged,
   onLogStateChanged,
   onStatsUpdated,
   openChannel,
@@ -67,7 +69,6 @@ import {
   sendData,
   setBufferLimit,
   setDisplayFormat,
-  setHistoryPinned,
   setLogOptions,
   setParser,
   startLog,
@@ -82,12 +83,13 @@ import type {
   AppConfig,
   ChannelState,
   ChannelStats,
+  CommandGroup,
+  CommandItem,
   ConnectionInfo,
   DisplayFormat,
   ForwardConfig,
-  HistoryEntry,
-  HistoryView,
   LineEnding,
+  LocalAddress,
   LogState,
   ParserInfo,
   SerialPortInfo,
@@ -109,7 +111,8 @@ import {
   validateForwardDraft,
   type ForwardMode,
 } from './types/transportDraft';
-import { channelStateIcon, channelStateLabel, formatByteCount } from './utils/format';
+import { channelStateIcon, channelStateLabel } from './utils/format';
+import { formatHexText } from './utils/hex';
 import { directoryName, joinDirectory } from './utils/path';
 import { sendTargetLabel } from './utils/sendTarget';
 
@@ -157,32 +160,34 @@ const sendError = ref('');
 const sendInfo = ref('');
 const isSending = ref(false);
 const sendTarget = ref<SendTarget>('active');
+const autoSendEnabled = ref(false);
+const autoSendIntervalMs = ref(1000);
 
-// 发送历史由后端维护（固定项持久化），前端只缓存最新 HistoryView。
-const historyView = ref<HistoryView>({
-  entries: [],
-  isPersistenceEnabled: true,
-  error: null,
-});
-const historyError = ref('');
-const historyBusy = ref(false);
+// 常用指令（替代发送历史）：分组、排序与备注全部随配置持久化。
+const commandGroups = ref<CommandGroup[]>([]);
+const activeCommandGroupId = ref<number | null>(null);
+const commandEditorVisible = ref(false);
+const aboutVisible = ref(false);
 
 // 日志：默认关闭，选项随配置持久化但不自动开启。
 const logState = ref<LogState>({ isActive: false, directory: null, error: null });
 const logLastDirectory = ref<string | null>(null);
 const logTimestampEnabled = ref(true);
 /** 已生效/已持久化的格式。 */
-const logTimestampFormat = ref('%H:%M:%S%.3f');
+const logTimestampFormat = ref(LOG_TIMESTAMP_FORMAT_DEFAULT);
 /** 输入框当前文本（可能尚未通过后端校验）。 */
-const logTimestampFormatInput = ref('%H:%M:%S%.3f');
+const logTimestampFormatInput = ref(LOG_TIMESTAMP_FORMAT_DEFAULT);
 const logError = ref('');
 const logBusy = ref(false);
 
 // 接收缓冲上限（MiB），随 ui.bufferLimitBytes 持久化。
 const bufferLimitMiB = ref(4);
 const bufferLimitError = ref('');
+const bufferDialogVisible = ref(false);
+const logDialogVisible = ref(false);
 
 const serialPorts = ref<SerialPortInfo[]>([]);
+const localAddresses = ref<LocalAddress[]>([]);
 const connections = ref<ConnectionInfo[]>([]);
 const disconnectingIds = ref<number[]>([]);
 const rightPanelVisible = ref(true);
@@ -220,7 +225,6 @@ const stats = ref<ChannelStats>(createEmptyStats());
 
 const isOpen = computed(() => channelState.value === 'open');
 const isOpening = computed(() => channelState.value === 'opening');
-const canOpen = computed(() => !isOpen.value && !isOpening.value);
 const supportsConnections = computed(() => supportsConnectionList(transportKind.value));
 const transportLabel = computed(() => TRANSPORT_LABELS[transportKind.value]);
 const parserLabel = computed(
@@ -276,14 +280,6 @@ const forwardTargetSummary = computed(() => {
   const config = activeForward.value ?? forwardConfigPreview.value;
   return config ? describeForwardConfig(config) : '';
 });
-const forwardHint = computed(() => {
-  const config = activeForward.value;
-  if (!config) {
-    return '';
-  }
-  const modeText = config.mode === 'server' ? '服务端透传' : '定向转发';
-  return `转发已开启（${modeText} → ${describeForwardConfig(config)}）：自动双向透传；手动发送仅写入源串口。`;
-});
 
 /** 日志默认目录：exe 同级配置文件的目录 + logs。 */
 const defaultLogDirectory = computed(() => {
@@ -304,6 +300,7 @@ const displayBuffer = new DisplayBuffer();
 let flushTimer: number | null = null;
 let persistTimer: number | null = null;
 let logFormatTimer: number | null = null;
+let autoSendTimer: number | null = null;
 let dataChannel: Channel<ArrayBuffer> | null = null;
 let configReady = false;
 const unlistenFns: UnlistenFn[] = [];
@@ -316,6 +313,62 @@ function describeError(error: unknown): string {
     return error;
   }
   return '未知错误';
+}
+
+/** 容错读取配置中的常用指令（旧配置没有该字段或数据损坏时保持可用）。 */
+function normalizeCommandGroups(raw: unknown): CommandGroup[] {
+  if (!Array.isArray(raw)) {
+    return [];
+  }
+  const used = new Set<number>();
+  let nextId = 1;
+  const ensureId = (value: unknown): number => {
+    const candidate =
+      typeof value === 'number' && Number.isSafeInteger(value) && value > 0 ? value : 0;
+    let id = candidate;
+    if (id === 0 || used.has(id)) {
+      while (used.has(nextId)) {
+        nextId += 1;
+      }
+      id = nextId;
+    }
+    used.add(id);
+    nextId = Math.max(nextId, id + 1);
+    return id;
+  };
+  const groups: CommandGroup[] = [];
+  for (const entry of raw) {
+    if (typeof entry !== 'object' || entry === null) {
+      continue;
+    }
+    const record = entry as Record<string, unknown>;
+    const rawItems = Array.isArray(record.items) ? record.items : [];
+    const items: CommandItem[] = [];
+    for (const itemEntry of rawItems) {
+      if (typeof itemEntry !== 'object' || itemEntry === null) {
+        continue;
+      }
+      const itemRecord = itemEntry as Record<string, unknown>;
+      const content = typeof itemRecord.content === 'string' ? itemRecord.content : '';
+      if (content.trim() === '') {
+        continue;
+      }
+      items.push({
+        id: ensureId(itemRecord.id),
+        content,
+        note: typeof itemRecord.note === 'string' ? itemRecord.note : '',
+      });
+    }
+    groups.push({
+      id: ensureId(record.id),
+      name:
+        typeof record.name === 'string' && record.name.trim() !== ''
+          ? record.name
+          : `分组 ${groups.length + 1}`,
+      items,
+    });
+  }
+  return groups;
 }
 
 function scheduleFlush(): void {
@@ -333,14 +386,22 @@ function handleFrame(buffer: ArrayBuffer): void {
     const frame = decodeDataFrame(buffer);
     switch (frame.kind) {
       case FRAME_KIND_ENTRY:
-        displayBuffer.append({
-          seq: frame.seq,
-          roleIndex: frame.roleIndex,
-          directionIndex: frame.directionIndex,
-          connectionId: frame.connectionId,
-          receivedAtMs: frame.receivedAtMs,
-          text: frame.text,
-        });
+        displayBuffer.append(
+          {
+            seq: frame.seq,
+            roleIndex: frame.roleIndex,
+            directionIndex: frame.directionIndex,
+            connectionId: frame.connectionId,
+            receivedAtMs: frame.receivedAtMs,
+            lastReceivedAtMs: frame.receivedAtMs,
+            text: frame.text,
+          },
+          {
+            format: format.value,
+            // 透传模式下把短间隔的接收块合并为一段，避免大段内容被拆行。
+            merge: frame.directionIndex === 0 && parserName.value === DEFAULT_PARSER_NAME,
+          },
+        );
         scheduleFlush();
         break;
       case FRAME_KIND_DROP:
@@ -393,6 +454,11 @@ function buildAppConfig(): AppConfig {
       fontSizePx: fontSizePx.value,
       useSystemTitleBar: useSystemTitleBar.value,
     },
+    commands: commandGroups.value.map((group) => ({
+      id: group.id,
+      name: group.name,
+      items: group.items.map((item) => ({ ...item })),
+    })),
   };
 }
 
@@ -437,13 +503,32 @@ function applyConfig(config: AppConfig): void {
   columnWidths.value = [clampLeftColumn(widths[0]), clampRightColumn(widths[1])];
   applyFontSize(config.ui.fontSizePx);
 
+  commandGroups.value = normalizeCommandGroups(config.commands);
+  activeCommandGroupId.value = commandGroups.value[0]?.id ?? null;
+
   logLastDirectory.value =
     config.log.lastDirectory && config.log.lastDirectory.trim() !== ''
       ? config.log.lastDirectory
       : null;
+  // 旧版本默认日志目录是 <exe>/logs；数据目录迁移后改为 <exe>/data/logs。
+  if (logLastDirectory.value !== null && configPath.value !== '') {
+    const dataBase = directoryName(configPath.value);
+    const legacyBase = directoryName(dataBase);
+    if (dataBase !== '' && legacyBase !== '') {
+      const legacyDefault = joinDirectory(legacyBase, 'logs').replace(/\\/g, '/').toLowerCase();
+      if (logLastDirectory.value.replace(/\\/g, '/').toLowerCase() === legacyDefault) {
+        logLastDirectory.value = null;
+      }
+    }
+  }
   logTimestampEnabled.value = config.log.isTimestampEnabled;
-  logTimestampFormat.value = config.log.timestampFormat;
-  logTimestampFormatInput.value = config.log.timestampFormat;
+  // 旧配置里的默认格式迁移为带年月日的新默认值。
+  const timestampFormat =
+    config.log.timestampFormat === LOG_TIMESTAMP_FORMAT_LEGACY
+      ? LOG_TIMESTAMP_FORMAT_DEFAULT
+      : config.log.timestampFormat;
+  logTimestampFormat.value = timestampFormat;
+  logTimestampFormatInput.value = timestampFormat;
 
   const channel = config.lastChannel;
   if (channel) {
@@ -472,6 +557,15 @@ async function refreshPorts(): Promise<void> {
     }
   } catch (error) {
     channelError.value = describeError(error);
+  }
+}
+
+/** 服务端监听地址下拉：枚举本机 IPv4；失败时仍保留 0.0.0.0 / 127.0.0.1。 */
+async function refreshLocalAddresses(): Promise<void> {
+  try {
+    localAddresses.value = await listLocalAddresses();
+  } catch {
+    localAddresses.value = [];
   }
 }
 
@@ -578,15 +672,6 @@ async function handleFormatChange(value: DisplayFormat): Promise<void> {
   schedulePersist();
 }
 
-function handleFormatChangeFromPanel(value: DisplayFormat): void {
-  if (value === format.value) {
-    return;
-  }
-  format.value = value;
-  void applyDisplayFormat();
-  schedulePersist();
-}
-
 async function handleOffsetChange(event: Event): Promise<void> {
   showHexOffset.value = (event.target as HTMLInputElement).checked;
   await applyDisplayFormat();
@@ -598,7 +683,11 @@ function handleKindChange(kind: TransportKind): void {
     return;
   }
   transportKind.value = kind;
+  // 切换通道类型后清空左栏底部的连接提示，避免旧通道的错误/通知串台。
   channelError.value = '';
+  noticeMessage.value = '';
+  // 串口转发默认关闭；切换传输类型后不复用上一次的转发模式。
+  draft.forwardMode = 'off';
   resetConnectionState();
   activeForward.value = null;
   resetForwardRuntime();
@@ -899,15 +988,20 @@ async function applyBufferLimitMiB(value: number): Promise<void> {
   }
 }
 
-function handleBufferLimitChange(event: Event): void {
-  const input = event.target as HTMLInputElement;
-  const parsed = Number(input.value);
-  if (!Number.isFinite(parsed)) {
-    bufferLimitError.value = `缓冲上限需为 ${BUFFER_LIMIT_MIB_MIN}–${BUFFER_LIMIT_MIB_MAX} MiB 的数字`;
-    input.value = String(bufferLimitMiB.value);
-    return;
+function openBufferDialog(): void {
+  bufferLimitError.value = '';
+  bufferDialogVisible.value = true;
+}
+
+async function handleBufferApply(value: number): Promise<void> {
+  await applyBufferLimitMiB(value);
+  if (bufferLimitError.value === '') {
+    bufferDialogVisible.value = false;
   }
-  void applyBufferLimitMiB(parsed);
+}
+
+function openLogDialog(): void {
+  logDialogVisible.value = true;
 }
 
 // ---------------------------------------------------------------------------
@@ -1013,53 +1107,39 @@ async function syncLogOptionsToBackend(): Promise<void> {
 }
 
 // ---------------------------------------------------------------------------
-// 发送历史：后端维护（固定项持久化），前端只渲染最新 HistoryView
+// 常用指令：配置持久化，点击回填/直接发送
 // ---------------------------------------------------------------------------
 
-async function loadHistory(): Promise<void> {
-  try {
-    historyView.value = await listHistory();
-    historyError.value = '';
-  } catch (error) {
-    historyError.value = describeError(error);
-  }
+function handleCommandSelectGroup(id: number): void {
+  activeCommandGroupId.value = id;
 }
 
-async function runHistoryAction(action: () => Promise<HistoryView>): Promise<void> {
-  if (historyBusy.value) {
-    return;
-  }
-  historyBusy.value = true;
-  historyError.value = '';
-  try {
-    historyView.value = await action();
-  } catch (error) {
-    historyError.value = describeError(error);
-  } finally {
-    historyBusy.value = false;
-  }
+/** 指令内容按当前格式回填；HEX 模式统一大写与空格。 */
+function commandContentForComposer(item: CommandItem): string {
+  return format.value === 'hex' ? formatHexText(item.content) : item.content;
 }
 
-function handleHistoryTogglePin(entry: HistoryEntry): void {
-  void runHistoryAction(() => setHistoryPinned(entry.id, !entry.isPinned));
-}
-
-function handleHistoryDelete(entry: HistoryEntry): void {
-  void runHistoryAction(() => deleteHistory(entry.id));
-}
-
-function handleHistoryClear(includePinned: boolean): void {
-  void runHistoryAction(() => clearHistory(includePinned));
-}
-
-function handleHistoryFill(entry: HistoryEntry): void {
-  sendContent.value = entry.content;
+function handleCommandFill(item: CommandItem): void {
+  sendContent.value = commandContentForComposer(item);
   sendError.value = '';
   sendInfo.value = '';
 }
 
+function handleCommandSend(item: CommandItem): void {
+  sendContent.value = commandContentForComposer(item);
+  void handleSend();
+}
+
+function handleCommandSave(groups: CommandGroup[]): void {
+  commandGroups.value = groups;
+  if (!groups.some((group) => group.id === activeCommandGroupId.value)) {
+    activeCommandGroupId.value = groups[0]?.id ?? null;
+  }
+  schedulePersist();
+}
+
 // ---------------------------------------------------------------------------
-// 发送：HEX 校验、目标、历史
+// 发送：HEX 校验、目标
 // ---------------------------------------------------------------------------
 
 function validateSend(): string {
@@ -1088,7 +1168,58 @@ function handleTargetChange(target: SendTarget): void {
   sendTarget.value = target;
 }
 
+function clampAutoSendInterval(value: number): number {
+  const rounded = Math.round(value / 100) * 100;
+  return Math.min(600_000, Math.max(100, rounded));
+}
+
+function stopAutoSendTimer(): void {
+  if (autoSendTimer !== null) {
+    window.clearInterval(autoSendTimer);
+    autoSendTimer = null;
+  }
+}
+
+function syncAutoSendTimer(): void {
+  stopAutoSendTimer();
+  if (!autoSendEnabled.value || !isOpen.value) {
+    return;
+  }
+  autoSendTimer = window.setInterval(() => {
+    void autoSendTick();
+  }, autoSendIntervalMs.value);
+}
+
+async function autoSendTick(): Promise<void> {
+  if (!autoSendEnabled.value || !isOpen.value || isSending.value) {
+    return;
+  }
+  if (sendContent.value.length === 0) {
+    return;
+  }
+  await handleSend();
+}
+
+function handleAutoSendToggle(enabled: boolean): void {
+  autoSendEnabled.value = enabled;
+  if (!enabled) {
+    stopAutoSendTimer();
+    return;
+  }
+  syncAutoSendTimer();
+}
+
+function handleAutoSendIntervalChange(intervalMs: number): void {
+  autoSendIntervalMs.value = clampAutoSendInterval(intervalMs);
+  if (autoSendEnabled.value) {
+    syncAutoSendTimer();
+  }
+}
+
 async function handleSend(): Promise<void> {
+  if (isSending.value) {
+    return;
+  }
   sendInfo.value = '';
   sendError.value = validateSend();
   if (sendError.value) {
@@ -1161,7 +1292,17 @@ async function handleForwardDisconnect(connectionId: number): Promise<void> {
 // 配置面板改动 → 防抖持久化（仅内存模式自动跳过）。
 watch(draft, schedulePersist, { deep: true });
 
-// 连接随时可能变化：当前指定的发送目标消失时回落到“当前连接”。
+// 通道关闭时停止自动发送，避免定时器在无连接状态下空转。
+watch(isOpen, (open) => {
+  if (!open) {
+    autoSendEnabled.value = false;
+    stopAutoSendTimer();
+    return;
+  }
+  syncAutoSendTimer();
+});
+
+// 连接随时可能变化：指定目标消失时回落；多设备在线时默认改为广播。
 watch(connections, (list) => {
   const target = sendTarget.value;
   if (
@@ -1169,6 +1310,9 @@ watch(connections, (list) => {
     !list.some((connection) => connection.id === target.connection)
   ) {
     sendTarget.value = 'active';
+  }
+  if (supportsConnections.value && list.length > 1 && sendTarget.value === 'active') {
+    sendTarget.value = 'broadcast';
   }
 });
 
@@ -1241,10 +1385,6 @@ async function registerEvents(): Promise<void> {
         logError.value = '';
       }
     }),
-    await onHistoryChanged((payload) => {
-      historyView.value = payload;
-      historyError.value = '';
-    }),
   );
 }
 
@@ -1267,6 +1407,7 @@ onMounted(async () => {
   }
   await loadParsers();
   await refreshPorts();
+  void refreshLocalAddresses();
   try {
     const view = await loadConfig();
     persistenceEnabled.value = view.isPersistenceEnabled;
@@ -1282,7 +1423,6 @@ onMounted(async () => {
   await syncParserToBackend();
   await syncLogOptionsToBackend();
   await syncBufferLimitToBackend();
-  await loadHistory();
   try {
     const current = await getStats();
     if (current.role === 'primary') {
@@ -1313,6 +1453,7 @@ onUnmounted(() => {
     window.clearTimeout(logFormatTimer);
     logFormatTimer = null;
   }
+  stopAutoSendTimer();
   dataChannel = null;
 });
 </script>
@@ -1323,22 +1464,26 @@ onUnmounted(() => {
       v-if="!useSystemTitleBar"
       :theme="theme"
       @window-error="handleWindowError"
+      @about="aboutVisible = true"
     />
     <header class="toolbar">
-      <div v-if="useSystemTitleBar" class="brand">
+      <button
+        v-if="useSystemTitleBar"
+        type="button"
+        class="brand"
+        aria-label="关于 CommBridge"
+        @click="aboutVisible = true"
+      >
         <span class="brand-name">CommBridge</span>
         <span class="brand-version">v{{ APP_VERSION }}</span>
-      </div>
-      <span class="transport-badge">{{ transportLabel }}</span>
-      <button class="primary" :disabled="!canOpen" @click="handleOpen">
-        {{ isOpening ? '打开中…' : '打开' }}
       </button>
+      <span class="transport-badge">{{ transportLabel }}</span>
       <button
-        class="ghost"
-        :disabled="channelState === 'closed' || isOpening"
-        @click="handleClose"
+        :class="isOpen ? 'close-highlight' : 'primary'"
+        :disabled="isOpening"
+        @click="isOpen ? handleClose() : handleOpen()"
       >
-        关闭
+        {{ isOpening ? '打开中…' : isOpen ? '关闭' : '打开' }}
       </button>
       <span class="divider" />
       <label class="toolbar-item">
@@ -1358,7 +1503,7 @@ onUnmounted(() => {
       </label>
       <label
         class="toolbar-item parser-item"
-        :title="`接收显示解析器：${parserLabel}（只影响显示与日志，不影响传输/转发）`"
+        v-tip="`接收显示解析器：${parserLabel}（只影响显示与日志，不影响传输/转发）`"
       >
         解析器
         <AppSelect
@@ -1371,7 +1516,7 @@ onUnmounted(() => {
           @update:model-value="handleParserChange"
         />
       </label>
-      <span v-if="parserError" class="parser-error" :title="parserError" aria-live="polite">
+      <span v-if="parserError" class="parser-error" v-tip="parserError" aria-live="polite">
         解析器错误
       </span>
       <span class="divider" />
@@ -1389,7 +1534,7 @@ onUnmounted(() => {
       <button class="ghost small" @click="toggleTheme">
         {{ theme === 'dark' ? '☾ 深色' : '☀ 浅色' }}
       </button>
-      <label class="toolbar-check" title="关闭时使用自绘无边框标题栏">
+      <label class="toolbar-check" v-tip="'关闭时使用自绘无边框标题栏'">
         <input
           type="checkbox"
           :checked="useSystemTitleBar"
@@ -1404,7 +1549,7 @@ onUnmounted(() => {
         :class="{ active: leftPanelVisible }"
         :aria-pressed="leftPanelVisible"
         aria-label="显示或隐藏左栏"
-        title="显示/隐藏左栏"
+        v-tip="'显示/隐藏左栏'"
         @click="toggleLeftPanel"
       >
         左栏
@@ -1414,7 +1559,7 @@ onUnmounted(() => {
         :class="{ active: effectiveRightVisible }"
         :aria-pressed="effectiveRightVisible"
         :aria-label="isCompact ? '打开或关闭右栏抽屉' : '显示或隐藏右栏'"
-        :title="isCompact ? '右栏抽屉（窄窗口）' : '显示/隐藏右栏'"
+        v-tip="isCompact ? '右栏抽屉（窄窗口）' : '显示/隐藏右栏'"
         @click="toggleRightPanel"
       >
         {{ isCompact ? '右栏抽屉' : '右栏' }}
@@ -1423,7 +1568,7 @@ onUnmounted(() => {
       <span
         class="state-pill"
         :data-state="channelState"
-        :title="channelError || channelStateLabel(channelState)"
+        v-tip="channelError || channelStateLabel(channelState)"
       >
         <span class="state-icon">{{ channelStateIcon(channelState) }}</span>
         {{ channelStateLabel(channelState) }}
@@ -1431,58 +1576,20 @@ onUnmounted(() => {
     </header>
 
     <main class="workspace" :class="workspaceClass" :style="workspaceStyle">
-      <aside v-if="leftPanelVisible" class="left-panel" aria-label="通道配置与日志">
+      <aside v-if="leftPanelVisible" class="left-panel" aria-label="通道配置">
         <TransportConfigPanel
           :kind="transportKind"
           :draft="draft"
           :serial-ports="serialPorts"
+          :local-addresses="localAddresses"
           :disabled="isOpen || isOpening"
           @kind-change="handleKindChange"
           @refresh-ports="refreshPorts"
         />
 
-        <LogPanel
-          :state="logState"
-          :directory="effectiveLogDirectory"
-          :is-timestamp-enabled="logTimestampEnabled"
-          :timestamp-format="logTimestampFormatInput"
-          :error="logError"
-          :busy="logBusy"
-          :persistence-enabled="persistenceEnabled"
-          @toggle="handleLogToggle"
-          @pick-directory="handlePickLogDirectory"
-          @timestamp-toggle="handleLogTimestampToggle"
-          @format-change="handleLogFormatInput"
-        />
-
-        <section class="buffer-section">
-          <div class="panel-head">
-            <h3>接收缓冲上限</h3>
-            <span class="hint">{{ formatByteCount(stats.bufferLimitBytes) }}</span>
-          </div>
-          <label class="field">
-            <span class="label">
-              上限 (MiB · {{ BUFFER_LIMIT_MIB_MIN }}–{{ BUFFER_LIMIT_MIB_MAX }})
-            </span>
-            <input
-              :value="bufferLimitMiB"
-              type="number"
-              :min="BUFFER_LIMIT_MIB_MIN"
-              :max="BUFFER_LIMIT_MIB_MAX"
-              :step="BUFFER_LIMIT_MIB_STEP"
-              @change="handleBufferLimitChange"
-            />
-          </label>
-          <p v-if="bufferLimitError" class="error">{{ bufferLimitError }}</p>
-          <p v-else class="hint">超限丢弃最旧数据；修改后立即生效并持久化。</p>
-        </section>
-
-        <div class="panel-notes">
+        <div v-if="channelError || noticeMessage" class="panel-notes">
           <p v-if="channelError" class="error">{{ channelError }}</p>
           <p v-if="noticeMessage" class="notice">{{ noticeMessage }}</p>
-          <p v-if="configPath" class="config-path" :title="configPath">配置：{{ configPath }}</p>
-          <p v-if="!persistenceEnabled" class="notice">配置目录不可写，本次仅内存保存</p>
-          <p class="hint">阶段 6+：可插拔 Parser 管道、无边框自绘标题栏已接入。</p>
         </div>
       </aside>
 
@@ -1496,7 +1603,7 @@ onUnmounted(() => {
         :aria-valuemin="LEFT_COLUMN_MIN_PX"
         :aria-valuemax="LEFT_COLUMN_MAX_PX"
         tabindex="0"
-        :title="`拖拽调整左栏宽度（当前 ${columnWidths[0]}px，双击恢复默认 ${DEFAULT_COLUMN_WIDTHS[0]}px）`"
+        v-tip="`拖拽调整左栏宽度（当前 ${columnWidths[0]}px，双击恢复默认 ${DEFAULT_COLUMN_WIDTHS[0]}px）`"
         @pointerdown="startColumnDrag('left', $event)"
         @keydown="handleColumnKeydown('left', $event)"
         @dblclick="resetColumnWidths"
@@ -1522,12 +1629,14 @@ onUnmounted(() => {
           :is-sending="isSending"
           :error="sendError"
           :info="sendInfo"
-          :forward-hint="forwardHint"
+          :auto-send-enabled="autoSendEnabled"
+          :auto-send-interval-ms="autoSendIntervalMs"
           @content-change="handleContentChange"
-          @format-change="handleFormatChangeFromPanel"
           @line-ending-change="lineEnding = $event"
           @target-change="handleTargetChange"
           @send="handleSend"
+          @auto-send-toggle="handleAutoSendToggle"
+          @auto-send-interval-change="handleAutoSendIntervalChange"
         />
       </section>
 
@@ -1541,7 +1650,7 @@ onUnmounted(() => {
         :aria-valuemin="RIGHT_COLUMN_MIN_PX"
         :aria-valuemax="RIGHT_COLUMN_MAX_PX"
         tabindex="0"
-        :title="`拖拽调整右栏宽度（当前 ${columnWidths[1]}px，双击恢复默认 ${DEFAULT_COLUMN_WIDTHS[1]}px）`"
+        v-tip="`拖拽调整右栏宽度（当前 ${columnWidths[1]}px，双击恢复默认 ${DEFAULT_COLUMN_WIDTHS[1]}px）`"
         @pointerdown="startColumnDrag('right', $event)"
         @keydown="handleColumnKeydown('right', $event)"
         @dblclick="resetColumnWidths"
@@ -1572,7 +1681,7 @@ onUnmounted(() => {
           @disconnect="handleForwardDisconnect"
         />
         <ConnectionList
-          v-else
+          v-else-if="supportsConnections"
           :connections="connections"
           :target="sendTarget"
           :supports-connections="supportsConnections"
@@ -1581,14 +1690,15 @@ onUnmounted(() => {
           @target-change="handleTargetChange"
           @disconnect="handleDisconnect"
         />
-        <HistoryPanel
-          :view="historyView"
-          :error="historyError"
-          :busy="historyBusy"
-          @fill="handleHistoryFill"
-          @toggle-pin="handleHistoryTogglePin"
-          @delete="handleHistoryDelete"
-          @clear="handleHistoryClear"
+        <CommandPanel
+          :groups="commandGroups"
+          :active-group-id="activeCommandGroupId"
+          :is-open="isOpen"
+          :persistence-enabled="persistenceEnabled"
+          @select-group="handleCommandSelectGroup"
+          @fill="handleCommandFill"
+          @send="handleCommandSend"
+          @edit="commandEditorVisible = true"
         />
       </aside>
 
@@ -1602,15 +1712,53 @@ onUnmounted(() => {
 
     <StatusBar
       :stats="stats"
-      :format="format"
       :state="channelState"
       :connection-count="connections.length"
+      :supports-connections="supportsConnections"
       :persistence-enabled="persistenceEnabled"
+      :config-path="configPath"
       :forward-active="forwardActive"
       :forward-state="forwardState"
       :forward-stats="forwardStats"
       :log-state="logState"
-      @retry-log="handleLogToggle"
+      @open-buffer-settings="openBufferDialog"
+      @open-log-settings="openLogDialog"
+    />
+
+    <AboutDialog v-if="aboutVisible" @close="aboutVisible = false" />
+
+    <CommandEditorDialog
+      v-if="commandEditorVisible"
+      :groups="commandGroups"
+      :persistence-enabled="persistenceEnabled"
+      @close="commandEditorVisible = false"
+      @save="handleCommandSave"
+    />
+
+    <BufferSettingsDialog
+      v-if="bufferDialogVisible"
+      :buffer-mi-b="bufferLimitMiB"
+      :used-bytes="stats.bufferBytes"
+      :limit-bytes="stats.bufferLimitBytes"
+      :error="bufferLimitError"
+      @close="bufferDialogVisible = false"
+      @apply="handleBufferApply"
+    />
+
+    <LogSettingsDialog
+      v-if="logDialogVisible"
+      :state="logState"
+      :directory="effectiveLogDirectory"
+      :is-timestamp-enabled="logTimestampEnabled"
+      :timestamp-format="logTimestampFormatInput"
+      :error="logError"
+      :busy="logBusy"
+      :persistence-enabled="persistenceEnabled"
+      @close="logDialogVisible = false"
+      @toggle="handleLogToggle"
+      @pick-directory="handlePickLogDirectory"
+      @timestamp-toggle="handleLogTimestampToggle"
+      @format-change="handleLogFormatInput"
     />
   </div>
 </template>
@@ -1648,6 +1796,33 @@ onUnmounted(() => {
   display: flex;
   align-items: baseline;
   gap: 5px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font: inherit;
+}
+
+.brand:hover .brand-name {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.brand:focus-visible {
+  outline: 1px solid var(--color-accent);
+  outline-offset: 2px;
+}
+
+/* 打开/关闭复用同一按钮；已打开时用高亮危险色提示“关闭”动作。 */
+button.close-highlight {
+  border-color: var(--color-danger);
+  background: rgba(229, 115, 115, 0.14);
+  color: var(--color-danger);
+  font-weight: 600;
+}
+
+button.close-highlight:hover:not(:disabled) {
+  background: var(--color-danger);
+  color: #ffffff;
 }
 
 .brand-name {
@@ -1839,34 +2014,6 @@ onUnmounted(() => {
   margin: 0;
 }
 
-.config-path {
-  overflow: hidden;
-  color: var(--color-text-muted);
-  font-family: var(--font-mono);
-  font-size: 10px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.buffer-section {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  margin-top: var(--space-2);
-  padding-top: var(--space-2);
-  border-top: 1px solid var(--color-border);
-}
-
-.buffer-section .field {
-  display: grid;
-  gap: 3px;
-}
-
-.buffer-section .field > .label {
-  color: var(--color-text-muted);
-  font-size: var(--font-size-small);
-}
-
 /* 窄窗口右栏抽屉：浮层覆盖，遮罩点击/Esc 关闭。 */
 .right-panel.is-drawer {
   position: fixed;
@@ -1879,9 +2026,7 @@ onUnmounted(() => {
   box-shadow: -8px 0 24px rgba(0, 0, 0, 0.35);
 }
 
-.right-panel.is-drawer .history-panel {
-  min-height: 0;
-}
+
 
 .drawer-head {
   display: flex;

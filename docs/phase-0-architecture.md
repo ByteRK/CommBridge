@@ -1,6 +1,6 @@
 # CommBridge 阶段 0 架构（C 方案）
 
-> 状态：已确认（C 方案）；阶段 1–6 已实现；v0.7.0 增加无边框自绘标题栏（可在工具栏切回系统标题栏）。
+> 状态：已确认（C 方案）；阶段 1–6 已实现；v0.7.0 增加无边框自绘标题栏（可在工具栏切回系统标题栏）；v0.8.0 发送历史改为常用指令，HEX 显示去掉 ASCII 侧栏，接收块按时间窗合并；v0.9.0 增加自动定时发送、TCP 服务端多设备、日志启动时间命名与界面精简；v0.9.1 运行数据迁入 data/，回显支持自动换行，波特率改用可输入下拉；v0.9.2 统一自绘悬浮提示与复选框。
 > 范围：单窗口、单活跃通道、无多标签；Windows 优先，保留跨平台能力。
 > 前置：`TaskRequirements.md` v1.0；本文件只做架构定义，不包含业务实现。
 
@@ -9,9 +9,9 @@
 | 决策 | 结论 |
 | --- | --- |
 | 多标签 | 不做。单窗口单活跃通道；串口转发时额外挂一个目标通道。 |
-| 配置持久化 | 存 exe 同级 `commbridge.config.json`；不可写则全内存并提示。 |
-| 固定发送历史 | 存 exe 同级 `commbridge.history.jsonl`；不可写则仅内存。 |
-| 启动行为 | 加载上次配置，但**不自动连接**。 |
+| 配置持久化 | 存 exe 同级 `data/commbridge.config.json`；`data/` 不可写则全内存并提示。 |
+| 常用指令 | 分组/排序/备注存 `commbridge.config.json` 的 `commands` 字段；替代原发送历史。 |
+| 启动行为 | 加载上次配置，但**不自动连接**、不自动开启定时发送。 |
 | 多开 | 允许；第一个实例持有配置锁并写入，后续实例只读/内存；独立持久化可复制 exe 到另一目录。 |
 | 传输抽象 | `Transport` trait + Manager actor；不使用 callback 接口。 |
 | 接收缓冲 | 按接收段存 raw chunk；超限整段丢最旧；默认 4 MiB。 |
@@ -19,7 +19,8 @@
 | 高频 IPC | Tauri 2 `Channel<InvokeResponseBody>` 发原始二进制；低频状态用 event。 |
 | 串口转发 | 定向：TCP Client 或另一个串口；服务端：TCP Server；均双向原始透传。 |
 | 日志 | 默认关；开启时选目录；正文取 UI payload，前缀另加。 |
-| WebView2 profile | 放 exe 同级 `webview-profile/`；不可写时才回退 app-data 目录。 |
+| WebView2 profile | 放 exe 同级 `data/webview-profile/`；`data/` 不可写时才回退 app-data 目录。 |
+| 运行数据目录 | config / webview-profile / logs 统一放 `data/`；旧版本根目录文件启动时自动迁移。 |
 | 前端 | Vue 3 + TypeScript + Vite；高频数据不进全局响应式状态。 |
 
 ## 2. 目录结构
@@ -36,7 +37,7 @@ CommBridge/
       channel/
       receive/
       send/
-      history/
+      commands/
       status/
     services/                       # 所有 invoke/Channel/event 封装
       tauri/
@@ -59,7 +60,7 @@ CommBridge/
         channel.rs
         serial.rs
         log.rs
-        history.rs
+        network.rs                  # 本机 IPv4 枚举（监听地址下拉）
         app.rs
       events.rs
       ipc/
@@ -91,9 +92,6 @@ CommBridge/
       logging/
         mod.rs
         writer.rs
-      history/
-        mod.rs
-        store.rs
       config/
         mod.rs
         model.rs
@@ -127,7 +125,7 @@ pub trait Transport: Send {
 - `open` 启动该 transport 的 I/O task；`send` 只入队，不阻塞；`close` 取消并 join。
 - 每个 transport 持有 `CancellationToken`，后台任务与 Session 生命周期绑定。
 - 串口使用专用阻塞线程持有 `SerialPort`，读/写都在该线程内串行化；异步上下文不直接调用阻塞 API。
-- TCP/WS 使用 tokio task；服务端只保留一个活跃连接，第二台设备直接拒绝并记录。
+- TCP/WS 使用 tokio task；TCP 服务端支持多设备同时连接，WS 服务端与串口转发服务端仍只保留一个活跃连接（转发服务端通过 `maxConnections = 1` 限制）。
 
 ```rust
 pub enum SendTarget {
@@ -272,10 +270,10 @@ transport I/O task
 | `start_log` | `directory` | `LogState` |
 | `stop_log` | — | `LogState` |
 | `set_log_options` | `isTimestampEnabled, timestampFormat` | `LogState` |
-| `list_history` | — | `HistoryEntry[]` |
-| `set_history_pinned` | `id, isPinned` | `HistoryEntry` |
-| `delete_history` | `id` | `()` |
-| `clear_history` | `includePinned` | `()` |
+| `list_local_addresses` | — | `LocalAddress[]`（本机 IPv4 与网卡名） |
+| `set_buffer_limit` | `limitBytes` | `()` |
+| `list_parsers` | — | `ParserInfo[]` |
+| `set_parser` | `name` | `()` |
 | `get_app_state` | — | `AppStateSnapshot` |
 | `get_stats` | — | `ChannelStats` |
 | `resync` | `role` | `()`；触发缓冲重放 |
@@ -326,18 +324,21 @@ transport I/O task
 
 ```text
 <exe-dir>/
-  commbridge.config.json
-  commbridge.history.jsonl
-  .commbridge.lock
-  logs/                    # 仅当用户选择该目录时
+  data/
+    commbridge.config.json   # 含常用指令分组
+    .commbridge.lock
+    webview-profile/         # WebView2 用户数据
+    logs/                    # 默认日志目录
+      instance-<pid>-<启动时间>/
+        traffic-YYYYMMDD-HHmmss-SSS.log
 ```
 
 - 配置目录 = exe 所在目录（不是进程 CWD）。
 - 启动写探测：创建临时文件再删除；失败则 `isPersistenceEnabled = false`。
 - 文件锁：第一个实例持有 `.commbridge.lock` 并写入；后续实例只读/内存，状态栏提示。
 - 配置原子写：临时文件 + rename；保留 `.bak`；解析失败备份原文件并回退默认。
-- 固定历史 JSONL 追加写；损坏行跳过；不可写则仅内存。
-- 3.7/验收 9 改为“配置目录可写时持久化，否则内存并提示”。
+- 常用指令随配置整棵写入；旧配置缺少 `commands` 字段时按空列表处理，不丢其他配置。
+- 配置目录可写时持久化，否则内存并提示。
 
 ### 6.2 配置模型
 
@@ -357,6 +358,7 @@ interface AppConfig {
     isTimestampEnabled: boolean;
     timestampFormat: string;
   };
+  commands: CommandGroup[];       // 常用指令：{ id, name, items: { id, content, note }[] }
 }
 ```
 
@@ -373,7 +375,7 @@ type ChannelConfig =
       stopBits: 'one'|'two'; parity: 'none'|'odd'|'even';
       flowControl: 'none'|'software'|'hardware' }
   | { kind: 'tcpClient'; remoteHost: string; remotePort: number; reconnect: ReconnectConfig }
-  | { kind: 'tcpServer'; bindAddress: string; listenPort: number }
+  | { kind: 'tcpServer'; bindAddress: string; listenPort: number; maxConnections?: number | null }
   | { kind: 'udp'; bindAddress: string; bindPort: number; remoteHost: string; remotePort: number }
   | { kind: 'udpBroadcast'; bindAddress: string; bindPort: number;
       broadcastAddress: string; broadcastPort: number }
@@ -388,7 +390,7 @@ type ForwardConfig =
           stopBits: 'one'|'two'; parity: 'none'|'odd'|'even';
           flowControl: 'none'|'software'|'hardware' } }
   | { mode: 'server'; target:
-      { kind: 'tcpServer'; bindAddress: string; listenPort: number } };
+      { kind: 'tcpServer'; bindAddress: string; listenPort: number; maxConnections: 1 } };
 ```
 
 - 串口转发源是主通道 serial；目标只能 TCP Client 或串口（定向）或 TCP Server（服务端）。
@@ -399,17 +401,24 @@ type ForwardConfig =
 
 ### 7.1 显示格式
 
-- 经典 hex dump：`offset  AA BB ...  |ascii|`；16 字节/行；大写。
-- ASCII gutter：可打印字符原样；其他控制字符 `.`；CR/LF 保留换行；非法 UTF-8 序列 `.`。
+- HEX 显示：`AA BB CC ...`；16 字节/行；大写；不再输出右侧 ASCII 侧栏。
+- ASCII/UTF-8：控制字符与非法 UTF-8 序列以 `.` 占位；CR/LF 保留换行。
 - 偏移默认关；打开后使用当前 session 的绝对流偏移，每次 `open` 从 0 开始。
-- 接收窗口行首时间戳固定 `HH:mm:ss.SSS`，不可配置。
+- 接收数据先按空闲窗口（25 ms 防抖、最长 100 ms）合并后再格式化；前端再把同一来源、间隔 ≤500 ms 的接收块合成一段，避免大段内容拆成多行前缀。
+- UTF-8 采用跨块增量解码，多字节字符不会被合并边界截断。
+- 接收窗口行首时间戳固定 `YYYY-MM-DD HH:mm:ss.SSS`，不可配置；发送区标题右侧显示格式标签。
+- 回显区不做横向滚动：超过宽度的长行按字符自动换行，虚拟滚动按换行后的行数估算高度。
+- 右侧连接区只在 TCP / WebSocket 服务端模式显示，其他传输类型隐藏。
+- 所有 hover 提示由全局 `v-tip` 指令渲染自绘浮窗；复选框统一自绘，不使用系统默认控件样式。
 - 发送行尾：无 / CR / LF / CRLF，默认无。
-- HEX 输入校验：奇数长度、非法字符，行内提示。
+- HEX 输入：发送框自动大写、按字节补空格；仍校验奇数长度与非法字符，行内提示。
+- 自动定时发送：发送区设置间隔，按当前内容/格式/行尾/目标周期发送；通道关闭时自动停止。
 
 ### 7.2 日志
 
 - 默认关；开启时用目录选择器；目录下建 `instance-<pid>-<启动时间>/`。
-- 文件：`traffic-YYYYMMDD.log`；按日 + 10 MiB 滚动；保留 7 天/最多 20 个文件。
+- 文件：`traffic-YYYYMMDD-HHmmss-SSS.log`，使用本次启动时间命名，一次运行一个文件。
+- 默认时间戳格式：`%Y-%m-%d %H:%M:%S%.3f`，可在弹窗中开关/自定义。
 - 前缀：`[YYYY-MM-DD HH:mm:ss.SSS] [RX|TX] [PRIMARY|FORWARD] [conn:<id>] [ASCII|UTF8|HEX]`。
 - 正文 = UI payload；多行只在首行加前缀，续行缩进。
 - 时间戳开关与自定义格式按 3.3；接收窗口时间戳不参与该开关。
@@ -457,8 +466,8 @@ pub enum ErrorCode {
     InvalidConfig,
     ConfigNotWritable,
     LogWriteFailed,
-    HistoryWriteFailed,
     ParserError,
+    ConnectionLimitReached,
     Internal,
 }
 ```
@@ -476,7 +485,7 @@ pub enum ErrorCode {
 | 统计 | 1s 滑窗、bucket 滚动、总计、重连 | Rust 单测（假时钟） |
 | Parser/Formatter | 跨 chunk 帧、reset、重放、丢段 | Rust 单测 |
 | IPC | 36 字节头编解码、未知版本、长度校验 | Rust 单测 + TS Vitest |
-| TCP | server/client 回环、单连接拒绝、断线重连 | Rust 集成测试 |
+| TCP | server/client 回环、多客户端接入与广播/指定发送、断线重连 | Rust 集成测试 |
 | UDP/广播 | 本机回环、目标地址、广播 flag | Rust 集成测试 |
 | WS | client/server 回环、子协议、心跳超时 | Rust 集成测试 |
 | 串口 | 单口收发、串口↔TCP | COM4/COM5 硬件测试，`#[ignore]` |
@@ -487,9 +496,9 @@ pub enum ErrorCode {
 确认后进入阶段 1（串口 + TCP + 最小 UI）：
 
 - [ ] C 方案：单窗口单通道、无标签。
-- [ ] 配置/历史放 exe 同级，不可写则内存；启动不自动连接。
+- [ ] 配置放 `data/`，不可写则内存；启动不自动连接。
 - [ ] 串口↔串口保留；定向目标支持 TCP Client 和串口，服务端目标 TCP Server。
-- [ ] 缓冲默认 4 MiB、20 ms 合并、整段丢弃。
+- [ ] 缓冲默认 4 MiB、空闲合并 + 前端合并显示、整段丢弃。
 - [ ] 日志正文取 UI payload，前缀另加；默认关。
 - [ ] 生产代码禁 `unwrap/expect`，测试代码允许。
 

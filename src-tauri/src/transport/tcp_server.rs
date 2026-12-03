@@ -1,6 +1,7 @@
-//! TCP server with exactly one active client. A second client is accepted and
-//! immediately dropped; the active session never gets silently replaced.
+//! TCP server supporting multiple simultaneous clients. Serial-forwarding
+//! passthrough reuses this transport with `max_connections = Some(1)`.
 
+use std::collections::HashMap;
 use std::net::SocketAddr;
 
 use async_trait::async_trait;
@@ -28,7 +29,6 @@ enum ConnectionCommand {
 }
 
 struct ActiveConnection {
-    id: ConnectionId,
     writer: mpsc::Sender<ConnectionCommand>,
 }
 
@@ -62,10 +62,17 @@ impl Transport for TcpServerTransport {
             ));
         };
         let listener = bind_listener(&server_config).await?;
+        let max_connections = server_config.max_connections;
         let (command_tx, command_rx) = mpsc::channel(TRANSPORT_QUEUE_CAPACITY);
         let cancel = CancellationToken::new();
         let task_cancel = cancel.clone();
-        let task = tokio::spawn(run_server(listener, events, command_rx, task_cancel));
+        let task = tokio::spawn(run_server(
+            listener,
+            events,
+            command_rx,
+            task_cancel,
+            max_connections,
+        ));
         self.command_tx = Some(command_tx);
         self.cancel = Some(cancel);
         self.task = Some(task);
@@ -143,9 +150,10 @@ async fn run_server(
     events: EventSink,
     mut commands: mpsc::Receiver<ServerCommand>,
     cancel: CancellationToken,
+    max_connections: Option<usize>,
 ) {
-    let (done_tx, mut done_rx) = mpsc::channel::<ConnectionId>(8);
-    let mut active: Option<ActiveConnection> = None;
+    let (done_tx, mut done_rx) = mpsc::channel::<ConnectionId>(32);
+    let mut active: HashMap<ConnectionId, ActiveConnection> = HashMap::new();
     let mut next_id: ConnectionId = 1;
     events.send(TransportEvent::Opened).await;
 
@@ -154,19 +162,24 @@ async fn run_server(
             accepted = listener.accept() => {
                 match accepted {
                     Ok((stream, peer)) => {
-                        if active.is_some() {
+                        let at_capacity =
+                            max_connections.is_some_and(|max| active.len() >= max);
+                        if at_capacity {
                             drop(stream);
                             events.send(TransportEvent::Error {
                                 error: TransportError::new(
-                                    ErrorCode::TcpPortInUse,
-                                    format!("拒绝 {peer}: 服务端只允许一台设备连接"),
+                                    ErrorCode::ConnectionLimitReached,
+                                    format!(
+                                        "拒绝 {peer}: 服务端最多允许 {} 台设备连接",
+                                        max_connections.unwrap_or_default()
+                                    ),
                                 ),
                             }).await;
                         } else {
                             let id = next_id;
                             next_id = next_id.wrapping_add(1).max(1);
                             let (writer, writer_rx) = mpsc::channel(TRANSPORT_QUEUE_CAPACITY);
-                            active = Some(ActiveConnection { id, writer });
+                            active.insert(id, ActiveConnection { writer });
                             events.send(TransportEvent::ConnectionOpened {
                                 info: connection_info(id, peer),
                             }).await;
@@ -194,24 +207,22 @@ async fn run_server(
             command = commands.recv() => {
                 match command {
                     Some(ServerCommand::Send { target, payload }) => {
-                        dispatch_send(&mut active, target, payload, &events).await;
+                        dispatch_send(&active, target, payload, &events).await;
                     }
                     Some(ServerCommand::Disconnect { connection_id }) => {
-                        dispatch_disconnect(&mut active, connection_id, &events).await;
+                        dispatch_disconnect(&active, connection_id, &events).await;
                     }
                     None => break,
                 }
             }
             Some(done_id) = done_rx.recv() => {
-                if active.as_ref().map(|connection| connection.id) == Some(done_id) {
-                    active = None;
-                }
+                active.remove(&done_id);
             }
             _ = cancel.cancelled() => break,
         }
     }
 
-    if let Some(connection) = active.take() {
+    for connection in active.values() {
         let _ = connection.writer.try_send(ConnectionCommand::Disconnect);
     }
     events
@@ -245,17 +256,25 @@ fn spawn_connection(
     });
 }
 
+/// `Active` and `Broadcast` both target every connected client now that a
+/// normal TCP server accepts multiple devices.
 async fn dispatch_send(
-    active: &mut Option<ActiveConnection>,
+    active: &HashMap<ConnectionId, ActiveConnection>,
     target: SendTarget,
     payload: Bytes,
     events: &EventSink,
 ) {
-    let connection = match target {
-        SendTarget::Broadcast | SendTarget::Active => active.as_ref(),
-        SendTarget::Connection(id) => active.as_ref().filter(|connection| connection.id == id),
+    let connection_ids: Vec<ConnectionId> = match target {
+        SendTarget::Broadcast | SendTarget::Active => active.keys().copied().collect(),
+        SendTarget::Connection(id) => {
+            if active.contains_key(&id) {
+                vec![id]
+            } else {
+                Vec::new()
+            }
+        }
     };
-    let Some(connection) = connection else {
+    if connection_ids.is_empty() {
         let message = match target {
             SendTarget::Connection(id) => format!("连接 {id} 不存在或已断开"),
             _ => "当前没有已连接的客户端".to_string(),
@@ -266,28 +285,33 @@ async fn dispatch_send(
             })
             .await;
         return;
-    };
-    if let Err(error) = connection.writer.try_send(ConnectionCommand::Send(payload)) {
-        events
-            .send(TransportEvent::Error {
-                error: TransportError::new(
-                    ErrorCode::SendQueueFull,
-                    format!("客户端发送队列不可用: {error}"),
-                ),
-            })
-            .await;
+    }
+    for connection_id in connection_ids {
+        let Some(connection) = active.get(&connection_id) else {
+            continue;
+        };
+        if let Err(error) = connection
+            .writer
+            .try_send(ConnectionCommand::Send(payload.clone()))
+        {
+            events
+                .send(TransportEvent::Error {
+                    error: TransportError::new(
+                        ErrorCode::SendQueueFull,
+                        format!("客户端发送队列不可用: {error}"),
+                    ),
+                })
+                .await;
+        }
     }
 }
 
 async fn dispatch_disconnect(
-    active: &mut Option<ActiveConnection>,
+    active: &HashMap<ConnectionId, ActiveConnection>,
     connection_id: ConnectionId,
     events: &EventSink,
 ) {
-    let Some(connection) = active
-        .as_ref()
-        .filter(|connection| connection.id == connection_id)
-    else {
+    let Some(connection) = active.get(&connection_id) else {
         events
             .send(TransportEvent::Error {
                 error: TransportError::new(
@@ -404,6 +428,7 @@ mod tests {
                 TransportConfig::TcpServer(TcpServerConfig {
                     bind_address: "127.0.0.1".to_string(),
                     listen_port: TEST_PORT,
+                    max_connections: None,
                 }),
                 EventSink::new(ChannelRole::Primary, event_tx.clone()),
             )
@@ -473,14 +498,18 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn rejects_second_client_and_disconnects_active() {
+    async fn allows_multiple_clients_broadcast_and_targeted_send() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let port = TEST_PORT + 1;
         let (event_tx, mut event_rx) = mpsc::channel(128);
         let mut server = TcpServerTransport::new();
         server
             .open(
                 TransportConfig::TcpServer(TcpServerConfig {
                     bind_address: "127.0.0.1".to_string(),
-                    listen_port: TEST_PORT + 1,
+                    listen_port: port,
+                    max_connections: None,
                 }),
                 EventSink::new(ChannelRole::Primary, event_tx.clone()),
             )
@@ -492,7 +521,7 @@ mod tests {
             .open(
                 TransportConfig::TcpClient(TcpClientConfig {
                     remote_host: "127.0.0.1".to_string(),
-                    remote_port: TEST_PORT + 1,
+                    remote_port: port,
                     reconnect: ReconnectConfig {
                         enabled: false,
                         initial_delay_ms: 100,
@@ -503,52 +532,64 @@ mod tests {
             )
             .await
             .expect("first client open");
-        let info = wait_for_connection(&mut event_rx).await;
+        let first_info = wait_for_connection(&mut event_rx).await;
 
-        // A second raw socket is accepted and immediately dropped by the server.
-        let _second = tokio::net::TcpStream::connect(("127.0.0.1", TEST_PORT + 1))
+        let mut second = tokio::net::TcpStream::connect(("127.0.0.1", port))
             .await
             .expect("second socket connects");
+        let second_info = wait_for_connection(&mut event_rx).await;
+        assert_ne!(first_info.id, second_info.id, "connection ids must differ");
+
+        // Broadcast reaches every connected client.
+        server
+            .send(SendTarget::Broadcast, Bytes::from_static(b"all"))
+            .await
+            .expect("broadcast send");
         assert!(
             wait_for(&mut event_rx, |event| matches!(
                 event,
-                TransportEvent::Error { error }
-                    if error.message.contains("只允许一台设备连接")
+                TransportEvent::Data { bytes, .. } if bytes.as_ref() == b"all"
             ))
             .await,
-            "server should reject the second client"
+            "first client should receive the broadcast payload"
         );
+        let mut buffer = [0_u8; 16];
+        let count = timeout(Duration::from_secs(2), second.read(&mut buffer))
+            .await
+            .expect("second client read timeout")
+            .expect("second client read");
+        assert_eq!(&buffer[..count], b"all");
 
+        // Targeted send only reaches the chosen connection.
         server
             .send(
-                SendTarget::Connection(info.id),
-                Bytes::from_static(b"targeted"),
+                SendTarget::Connection(second_info.id),
+                Bytes::from_static(b"only-second"),
             )
             .await
             .expect("targeted send");
-        assert!(
-            wait_for(&mut event_rx, |event| matches!(
-                event,
-                TransportEvent::Data { bytes, .. } if bytes.as_ref() == b"targeted"
-            ))
-            .await,
-            "first client should receive the targeted payload"
-        );
+        let count = timeout(Duration::from_secs(2), second.read(&mut buffer))
+            .await
+            .expect("second client targeted read timeout")
+            .expect("second client targeted read");
+        assert_eq!(&buffer[..count], b"only-second");
 
         server
-            .disconnect(info.id)
+            .disconnect(first_info.id)
             .await
             .expect("disconnect command queued");
         assert!(
             wait_for(&mut event_rx, |event| matches!(
                 event,
-                TransportEvent::ConnectionClosed { connection_id, .. } if *connection_id == info.id
+                TransportEvent::ConnectionClosed { connection_id, .. }
+                    if *connection_id == first_info.id
             ))
             .await,
-            "server should report the active connection closed"
+            "server should report the disconnected connection"
         );
 
         let _ = first.close().await;
+        let _ = second.shutdown().await;
         let _ = server.close().await;
     }
 

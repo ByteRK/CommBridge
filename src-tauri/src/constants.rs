@@ -10,6 +10,16 @@ pub const STATS_BUCKET_MS: u64 = 100;
 pub const STATS_BUCKET_COUNT: usize = (STATS_WINDOW_MS / STATS_BUCKET_MS) as usize;
 pub const STATS_EMIT_INTERVAL_MS: u64 = 1000;
 
+/// Incoming chunks are debounced by this idle time before formatting, so a
+/// byte-at-a-time serial read shows up as one line instead of one block per byte.
+pub const RX_COALESCE_IDLE_MS: u64 = 25;
+/// Continuous traffic still flushes at least this often to keep display latency low.
+pub const RX_COALESCE_MAX_HOLD_MS: u64 = 100;
+/// How often the coalescing buffer is checked for idle bursts.
+pub const RX_FLUSH_TICK_MS: u64 = 5;
+/// Safety cap: flush pending RX early if a burst grows past this size.
+pub const MAX_PENDING_RX_BYTES: usize = 256 * 1024;
+
 pub const HEX_BYTES_PER_LINE: usize = 16;
 pub const HEX_OFFSET_WIDTH: usize = 8;
 
@@ -26,9 +36,7 @@ pub const WS_CONNECT_TIMEOUT_MS: u64 = 8000;
 pub const WS_DEFAULT_PING_INTERVAL_MS: u64 = 15000;
 pub const WS_DEFAULT_PONG_TIMEOUT_MS: u64 = 10000;
 
-pub const LOG_DEFAULT_TIMESTAMP_FORMAT: &str = "%H:%M:%S%.3f";
+pub const LOG_DEFAULT_TIMESTAMP_FORMAT: &str = "%Y-%m-%d %H:%M:%S%.3f";
 pub const LOG_QUEUE_LINES: usize = 4096;
 pub const LOG_INSTANCE_PREFIX: &str = "instance-";
 pub const LOG_FILE_PREFIX: &str = "traffic-";
-
-pub const HISTORY_FILE_NAME: &str = "commbridge.history.jsonl";

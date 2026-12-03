@@ -4,6 +4,7 @@ dist/
 
 src-tauri/target/
 src-tauri/gen/
+data/
 webview-profile/
 commbridge.config.json
 commbridge.config.invalid.json

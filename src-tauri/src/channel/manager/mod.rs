@@ -10,7 +10,6 @@ pub use handle::{ManagerCommand, ManagerHandle};
 pub use types::{DataChannel, SendDataRequest, SendResult, StatsEvent};
 
 use std::path::Path;
-use std::sync::Arc;
 use std::time::Duration;
 
 use tauri::{AppHandle, Emitter};
@@ -19,15 +18,14 @@ use tokio::sync::mpsc;
 use crate::channel::session::{ChannelSnapshot, ChannelStats, Session};
 use crate::constants::{
     DEFAULT_BUFFER_LIMIT_BYTES, MANAGER_COMMAND_CAPACITY, MANAGER_EVENT_CAPACITY,
-    MAX_BUFFER_LIMIT_BYTES, MIN_BUFFER_LIMIT_BYTES, STATS_EMIT_INTERVAL_MS,
+    MAX_BUFFER_LIMIT_BYTES, MIN_BUFFER_LIMIT_BYTES, RX_FLUSH_TICK_MS,
+    STATS_EMIT_INTERVAL_MS,
 };
 use crate::error::{AppError, ErrorCode};
 use crate::format;
-use crate::history::HistoryStore;
 use crate::ipc::data_frame::{DataFrame, FrameKind};
 use crate::logging::{validate_timestamp_format, LogHandle, LogOptions, LogState};
 use crate::parser::{self, Parser};
-use crate::transport::config::TransportKind;
 use crate::transport::{
     build_transport, EventSink, ForwardConfig, SendTarget, TaggedEvent, TransportConfig,
 };
@@ -35,9 +33,21 @@ use crate::types::{
     now_ms, ChannelRole, ChannelState, ConnectionId, Direction, DisplayFormat,
 };
 
+/// Received bytes waiting for the coalescing window to close. Consecutive
+/// chunks from the same role/connection are appended to one entry, so a serial
+/// driver that returns one byte per read still renders as one hex line.
+struct PendingRx {
+    role: ChannelRole,
+    connection_id: ConnectionId,
+    /// Timestamp reported for the first chunk of the burst.
+    received_at_ms: u64,
+    /// Arrival time of the most recent chunk (drives the idle debounce).
+    last_at_ms: u64,
+    bytes: Vec<u8>,
+}
+
 pub struct ChannelManager {
     app: AppHandle,
-    history: Arc<HistoryStore>,
     command_rx: mpsc::Receiver<ManagerCommand>,
     event_rx: mpsc::Receiver<TaggedEvent>,
     event_tx: mpsc::Sender<TaggedEvent>,
@@ -51,15 +61,19 @@ pub struct ChannelManager {
     log_state: LogState,
     log_options: LogOptions,
     log_dropped_reported: bool,
+    pending_rx: Vec<PendingRx>,
+    /// Incomplete trailing UTF-8 bytes per role/connection. Kept out of display
+    /// until the next chunk completes the code point, so coalescing boundaries
+    /// never corrupt multibyte text.
+    utf8_tails: Vec<(ChannelRole, ConnectionId, Vec<u8>)>,
 }
 
 impl ChannelManager {
-    pub fn spawn(app: AppHandle, history: Arc<HistoryStore>) -> ManagerHandle {
+    pub fn spawn(app: AppHandle) -> ManagerHandle {
         let (command_tx, command_rx) = mpsc::channel(MANAGER_COMMAND_CAPACITY);
         let (event_tx, event_rx) = mpsc::channel(MANAGER_EVENT_CAPACITY);
         let manager = Self {
             app,
-            history,
             command_rx,
             event_rx,
             event_tx,
@@ -74,6 +88,8 @@ impl ChannelManager {
             log_state: LogState::inactive(),
             log_options: LogOptions::default(),
             log_dropped_reported: false,
+            pending_rx: Vec::new(),
+            utf8_tails: Vec::new(),
         };
         tauri::async_runtime::spawn(manager.run());
         ManagerHandle::new(command_tx)
@@ -81,6 +97,7 @@ impl ChannelManager {
 
     async fn run(mut self) {
         let mut ticker = tokio::time::interval(Duration::from_millis(STATS_EMIT_INTERVAL_MS));
+        let mut rx_flush = tokio::time::interval(Duration::from_millis(RX_FLUSH_TICK_MS));
         loop {
             tokio::select! {
                 command = self.command_rx.recv() => {
@@ -94,12 +111,16 @@ impl ChannelManager {
                         self.handle_event(tagged.role, tagged.event).await;
                     }
                 }
+                _ = rx_flush.tick() => {
+                    self.flush_expired_rx();
+                }
                 _ = ticker.tick() => {
                     self.emit_stats();
                     self.check_log_failure();
                 }
             }
         }
+        self.flush_pending_rx();
         self.stop_log();
         self.close_all().await;
     }
@@ -179,6 +200,7 @@ impl ChannelManager {
         config: TransportConfig,
         forward: Option<ForwardConfig>,
     ) -> Result<ChannelSnapshot, AppError> {
+        self.flush_pending_rx();
         self.close_all().await;
         if let Some(forward_config) = &forward {
             forward_config
@@ -252,6 +274,8 @@ impl ChannelManager {
     }
 
     async fn close_role(&mut self, role: ChannelRole) -> Result<(), AppError> {
+        self.flush_pending_rx();
+        self.utf8_tails.retain(|(tail_role, _, _)| *tail_role != role);
         if role == ChannelRole::Primary {
             if let Some(mut forward) = self.forward.take() {
                 let _ = forward.close().await;
@@ -272,9 +296,12 @@ impl ChannelManager {
         &mut self,
         request: SendDataRequest,
     ) -> Result<SendResult, AppError> {
+        // Flush queued RX first so the TX echo appears after data that actually
+        // arrived earlier instead of jumping ahead of the coalescing window.
+        self.flush_pending_rx();
         let payload = format::encode_send(request.format, &request.content, request.line_ending)?;
         let seq = self.next_display_seq();
-        let (bytes_written, display, role, connection_id, target_label) = {
+        let (bytes_written, display, role, connection_id) = {
             let session = self
                 .session_mut(request.role)
                 .ok_or_else(|| AppError::new(ErrorCode::ChannelNotOpen, "当前通道未打开"))?;
@@ -289,24 +316,10 @@ impl ChannelManager {
                 SendTarget::Connection(id) => id,
                 _ => 0,
             };
-            let target_label = Self::target_label(session, request.target);
-            (
-                bytes_written,
-                display,
-                session.role,
-                connection_id,
-                target_label,
-            )
+            (bytes_written, display, session.role, connection_id)
         };
         let sent_at = now_ms();
         self.log_entry(Direction::Tx, role, connection_id, sent_at, &display);
-        let history = self.history.record(
-            request.content,
-            request.format,
-            target_label,
-            bytes_written,
-        );
-        let _ = self.app.emit("history_changed", history);
         self.send_frame(DataFrame {
             kind: FrameKind::Entry,
             role,
@@ -355,6 +368,10 @@ impl ChannelManager {
     }
 
     fn clear_buffers(&mut self, _role: ChannelRole) -> Result<(), AppError> {
+        // Clear discards everything not yet shown, including the coalescing queue
+        // and any half-decoded UTF-8 tail.
+        self.pending_rx.clear();
+        self.utf8_tails.clear();
         let mut any = false;
         for role in [ChannelRole::Primary, ChannelRole::Forward] {
             if let Some(session) = self.session_mut(role) {
@@ -436,7 +453,9 @@ impl ChannelManager {
         Ok(())
     }
 
-    fn set_buffer_limit(&mut self, limit_bytes: usize) -> Result<(), AppError> {        let clamped = limit_bytes.clamp(MIN_BUFFER_LIMIT_BYTES, MAX_BUFFER_LIMIT_BYTES);
+    fn set_buffer_limit(&mut self, limit_bytes: usize) -> Result<(), AppError> {
+        self.flush_pending_rx();
+        let clamped = limit_bytes.clamp(MIN_BUFFER_LIMIT_BYTES, MAX_BUFFER_LIMIT_BYTES);
         self.buffer_limit = clamped;
         let mut notices = Vec::new();
         for role in [ChannelRole::Primary, ChannelRole::Forward] {
@@ -547,24 +566,6 @@ impl ChannelManager {
         }
     }
 
-    fn target_label(session: &Session, target: SendTarget) -> String {
-        match target {
-            SendTarget::Connection(id) => session
-                .connections
-                .iter()
-                .find(|connection| connection.id == id)
-                .map_or_else(|| format!("#{id}"), |connection| connection.label.clone()),
-            SendTarget::Broadcast => "全部连接".to_string(),
-            SendTarget::Active => match session.connections.as_slice() {
-                [only] if is_server_kind(session.kind) => only.label.clone(),
-                _ => "当前通道".to_string(),
-            },
-        }
-    }
-}
-
-fn is_server_kind(kind: TransportKind) -> bool {
-    matches!(kind, TransportKind::TcpServer | TransportKind::WsServer)
 }
 
 #[cfg(test)]

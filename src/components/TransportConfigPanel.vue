@@ -1,8 +1,10 @@
 <script setup lang="ts">
 import { computed } from 'vue';
+import AppCombo from './AppCombo.vue';
 import AppSelect from './AppSelect.vue';
 import type { SelectOption } from './select';
-import type { SerialPortInfo, TransportKind } from '../types/ipc';
+import { SERIAL_BAUD_PRESETS } from '../constants';
+import type { LocalAddress, SerialPortInfo, TransportKind } from '../types/ipc';
 import type { ForwardMode, ForwardTargetKind, TransportDraft } from '../types/transportDraft';
 import {
   TRANSPORT_KINDS,
@@ -15,6 +17,8 @@ const props = defineProps<{
   /** 与 App 共享的响应式草稿对象；子组件只改字段，不替换对象本身。 */
   draft: TransportDraft;
   serialPorts: SerialPortInfo[];
+  /** 启动时从后端枚举的本机 IPv4 地址，用于服务端监听地址下拉。 */
+  localAddresses: LocalAddress[];
   disabled: boolean;
 }>();
 
@@ -54,6 +58,11 @@ const flowControlOptions: SelectOption<SerialFlowControl>[] = [
   { value: 'software', label: '软件' },
   { value: 'hardware', label: '硬件' },
 ];
+
+const baudOptions: SelectOption<number>[] = SERIAL_BAUD_PRESETS.map((value) => ({
+  value,
+  label: String(value),
+}));
 
 const forwardModeOptions: SelectOption<ForwardMode>[] = [
   { value: 'off', label: '关闭' },
@@ -134,6 +143,27 @@ const forwardSerialPortOptions = computed<SelectOption<string>[]>(() => {
   }));
 });
 
+/** 服务端监听地址候选：全部接口 / 回环 / 本机网卡 + 当前值兜底。 */
+function bindAddressOptions(current: string): SelectOption<string>[] {
+  const options: SelectOption<string>[] = [
+    { value: '0.0.0.0', label: '0.0.0.0（全部接口）' },
+    { value: '127.0.0.1', label: '127.0.0.1（本机回环）' },
+  ];
+  for (const local of props.localAddresses) {
+    if (!options.some((option) => option.value === local.address)) {
+      options.push({
+        value: local.address,
+        label: `${local.address}（${local.interface}）`,
+      });
+    }
+  }
+  const trimmed = current.trim();
+  if (trimmed !== '' && !options.some((option) => option.value === trimmed)) {
+    options.push({ value: trimmed, label: `${trimmed}（当前配置）` });
+  }
+  return options;
+}
+
 /** 与后端 validate_against 一致的行内提示；空串表示可以打开。 */
 const forwardIssue = computed(() => validateForwardDraft(props.draft));
 
@@ -161,7 +191,6 @@ function handleForwardTargetKindChange(value: ForwardTargetKind): void {
   <section class="config-panel">
     <div class="panel-head">
       <h3>当前通道配置</h3>
-      <span class="hint">单通道</span>
     </div>
 
     <label class="field">
@@ -193,13 +222,11 @@ function handleForwardTargetKindChange(value: ForwardTargetKind): void {
       </label>
       <label class="field">
         <span class="label">波特率</span>
-        <input
-          v-model.number="draft.serialBaudRate"
-          type="number"
-          min="50"
-          max="4000000"
-          step="1"
+        <AppCombo
+          v-model="draft.serialBaudRate"
+          :options="baudOptions"
           :disabled="disabled"
+          aria-label="波特率"
         />
       </label>
       <div class="field-grid">
@@ -246,7 +273,6 @@ function handleForwardTargetKindChange(value: ForwardTargetKind): void {
       <div class="forward-section">
         <div class="section-head">
           <span>串口转发</span>
-          <span class="section-note">raw 双向透传</span>
         </div>
 
         <label class="field">
@@ -299,7 +325,7 @@ function handleForwardTargetKindChange(value: ForwardTargetKind): void {
               />
               断线重连
             </label>
-            <div class="field-grid">
+            <div v-if="draft.forwardTcpReconnectEnabled" class="field-grid">
               <label class="field">
                 <span class="label">初始延迟 (ms)</span>
                 <input
@@ -307,7 +333,7 @@ function handleForwardTargetKindChange(value: ForwardTargetKind): void {
                   type="number"
                   min="100"
                   step="100"
-                  :disabled="disabled || !draft.forwardTcpReconnectEnabled"
+                  :disabled="disabled"
                 />
               </label>
               <label class="field">
@@ -317,7 +343,7 @@ function handleForwardTargetKindChange(value: ForwardTargetKind): void {
                   type="number"
                   min="100"
                   step="100"
-                  :disabled="disabled || !draft.forwardTcpReconnectEnabled"
+                  :disabled="disabled"
                 />
               </label>
             </div>
@@ -341,13 +367,11 @@ function handleForwardTargetKindChange(value: ForwardTargetKind): void {
             </label>
             <label class="field">
               <span class="label">波特率</span>
-              <input
-                v-model.number="draft.forwardSerialBaudRate"
-                type="number"
-                min="50"
-                max="4000000"
-                step="1"
+              <AppCombo
+                v-model="draft.forwardSerialBaudRate"
+                :options="baudOptions"
                 :disabled="disabled"
+                aria-label="转发串口波特率"
               />
             </label>
             <div class="field-grid">
@@ -396,11 +420,11 @@ function handleForwardTargetKindChange(value: ForwardTargetKind): void {
         <template v-else-if="draft.forwardMode === 'server'">
           <label class="field">
             <span class="label">监听地址</span>
-            <input
+            <AppSelect
               v-model="draft.forwardServerBindAddress"
-              type="text"
-              placeholder="0.0.0.0"
+              :options="bindAddressOptions(draft.forwardServerBindAddress)"
               :disabled="disabled"
+              aria-label="转发服务端监听地址"
             />
           </label>
           <label class="field">
@@ -413,15 +437,9 @@ function handleForwardTargetKindChange(value: ForwardTargetKind): void {
               :disabled="disabled"
             />
           </label>
-          <p class="hint">只允许一台设备接入；连接设备见右栏“串口转发”。</p>
         </template>
 
-        <p v-else class="hint">转发关闭：只收发当前串口，不挂目标通道。</p>
-
         <p v-if="forwardIssue" class="forward-error">{{ forwardIssue }}</p>
-        <p v-else-if="draft.forwardMode !== 'off'" class="hint">
-          打开通道时一并启动转发；源串口与目标通道双向原始透传。
-        </p>
       </div>
     </template>
 
@@ -444,7 +462,7 @@ function handleForwardTargetKindChange(value: ForwardTargetKind): void {
         <input v-model="draft.tcpReconnectEnabled" type="checkbox" :disabled="disabled" />
         断线重连
       </label>
-      <div class="field-grid">
+      <div v-if="draft.tcpReconnectEnabled" class="field-grid">
         <label class="field">
           <span class="label">初始延迟 (ms)</span>
           <input
@@ -452,7 +470,7 @@ function handleForwardTargetKindChange(value: ForwardTargetKind): void {
             type="number"
             min="100"
             step="100"
-            :disabled="disabled || !draft.tcpReconnectEnabled"
+            :disabled="disabled"
           />
         </label>
         <label class="field">
@@ -462,7 +480,7 @@ function handleForwardTargetKindChange(value: ForwardTargetKind): void {
             type="number"
             min="100"
             step="100"
-            :disabled="disabled || !draft.tcpReconnectEnabled"
+            :disabled="disabled"
           />
         </label>
       </div>
@@ -471,7 +489,12 @@ function handleForwardTargetKindChange(value: ForwardTargetKind): void {
     <template v-else-if="kind === 'tcpServer'">
       <label class="field">
         <span class="label">监听地址</span>
-        <input v-model="draft.tcpBindAddress" type="text" placeholder="0.0.0.0" :disabled="disabled" />
+        <AppSelect
+          v-model="draft.tcpBindAddress"
+          :options="bindAddressOptions(draft.tcpBindAddress)"
+          :disabled="disabled"
+          aria-label="TCP 服务端监听地址"
+        />
       </label>
       <label class="field">
         <span class="label">监听端口</span>
@@ -483,14 +506,18 @@ function handleForwardTargetKindChange(value: ForwardTargetKind): void {
           :disabled="disabled"
         />
       </label>
-      <p class="hint">服务端最多允许一台设备连接；连接管理见右栏。</p>
     </template>
 
     <template v-else-if="kind === 'udp'">
       <div class="field-grid">
         <label class="field">
           <span class="label">本地绑定地址</span>
-          <input v-model="draft.udpBindAddress" type="text" placeholder="0.0.0.0" :disabled="disabled" />
+          <AppSelect
+            v-model="draft.udpBindAddress"
+            :options="bindAddressOptions(draft.udpBindAddress)"
+            :disabled="disabled"
+            aria-label="UDP 本地绑定地址"
+          />
         </label>
         <label class="field">
           <span class="label">本地端口</span>
@@ -525,11 +552,11 @@ function handleForwardTargetKindChange(value: ForwardTargetKind): void {
       <div class="field-grid">
         <label class="field">
           <span class="label">本地绑定地址</span>
-          <input
+          <AppSelect
             v-model="draft.broadcastBindAddress"
-            type="text"
-            placeholder="0.0.0.0"
+            :options="bindAddressOptions(draft.broadcastBindAddress)"
             :disabled="disabled"
+            aria-label="UDP 广播本地绑定地址"
           />
         </label>
         <label class="field">
@@ -572,7 +599,7 @@ function handleForwardTargetKindChange(value: ForwardTargetKind): void {
         <input v-model="draft.wsUrl" type="text" placeholder="ws://127.0.0.1:9000" :disabled="disabled" />
       </label>
       <label class="field">
-        <span class="label">子协议（可空）</span>
+        <span class="label">子协议</span>
         <input v-model="draft.wsSubprotocol" type="text" placeholder="可空" :disabled="disabled" />
       </label>
       <div class="field-grid">
@@ -601,7 +628,7 @@ function handleForwardTargetKindChange(value: ForwardTargetKind): void {
         <input v-model="draft.wsReconnectEnabled" type="checkbox" :disabled="disabled" />
         断线重连
       </label>
-      <div class="field-grid">
+      <div v-if="draft.wsReconnectEnabled" class="field-grid">
         <label class="field">
           <span class="label">初始延迟 (ms)</span>
           <input
@@ -609,7 +636,7 @@ function handleForwardTargetKindChange(value: ForwardTargetKind): void {
             type="number"
             min="100"
             step="100"
-            :disabled="disabled || !draft.wsReconnectEnabled"
+            :disabled="disabled"
           />
         </label>
         <label class="field">
@@ -619,7 +646,7 @@ function handleForwardTargetKindChange(value: ForwardTargetKind): void {
             type="number"
             min="100"
             step="100"
-            :disabled="disabled || !draft.wsReconnectEnabled"
+            :disabled="disabled"
           />
         </label>
       </div>
@@ -628,11 +655,11 @@ function handleForwardTargetKindChange(value: ForwardTargetKind): void {
     <template v-else>
       <label class="field">
         <span class="label">监听地址</span>
-        <input
+        <AppSelect
           v-model="draft.wsServerBindAddress"
-          type="text"
-          placeholder="0.0.0.0"
+          :options="bindAddressOptions(draft.wsServerBindAddress)"
           :disabled="disabled"
+          aria-label="WebSocket 服务端监听地址"
         />
       </label>
       <label class="field">
@@ -646,15 +673,11 @@ function handleForwardTargetKindChange(value: ForwardTargetKind): void {
         />
       </label>
       <label class="field">
-        <span class="label">子协议（可空）</span>
+        <span class="label">子协议</span>
         <input v-model="draft.wsServerSubprotocol" type="text" placeholder="可空" :disabled="disabled" />
       </label>
-      <p class="hint">服务端最多允许一台设备连接；连接管理见右栏。</p>
     </template>
 
-    <p v-if="kind !== 'serial'" class="hint forward-scope">
-      串口转发仅在源通道为串口时可用。
-    </p>
   </section>
 </template>
 
@@ -668,6 +691,7 @@ function handleForwardTargetKindChange(value: ForwardTargetKind): void {
 .field {
   display: grid;
   gap: 3px;
+  min-width: 0;
   margin-bottom: var(--space-2);
 }
 
@@ -676,10 +700,22 @@ function handleForwardTargetKindChange(value: ForwardTargetKind): void {
   font-size: var(--font-size-small);
 }
 
+/* 单行两列时，输入框必须允许收缩到列宽以内，否则会溢到相邻列造成重叠。 */
+.field > input,
+.field > textarea,
+.field > .app-select {
+  width: 100%;
+  min-width: 0;
+}
+
 .field-grid {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   gap: 0 var(--space-2);
+}
+
+.field-grid > .field {
+  min-width: 0;
 }
 
 .inline {
@@ -732,11 +768,5 @@ function handleForwardTargetKindChange(value: ForwardTargetKind): void {
   margin: 0 0 var(--space-1);
   color: var(--color-danger);
   font-size: var(--font-size-small);
-}
-
-.forward-scope {
-  margin: var(--space-2) 0 0;
-  padding-top: var(--space-2);
-  border-top: 1px solid var(--color-border);
 }
 </style>

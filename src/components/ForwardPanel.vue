@@ -42,30 +42,36 @@ const visibleError = computed(() => (props.state === 'error' ? props.error : '')
   <section class="forward-panel">
     <div class="panel-head">
       <h3>串口转发 <span class="mode-tag">{{ modeLabel }}</span></h3>
-      <span
-        class="fwd-state"
-        :data-state="state"
-        :title="`转发通道：${channelStateLabel(state)}`"
-      >
+      <span class="fwd-state" :data-state="state">
         <span class="state-icon">{{ channelStateIcon(state) }}</span>
         {{ channelStateLabel(state) }}
       </span>
     </div>
 
-    <p class="target-line" :title="targetSummary">
-      <span class="muted">{{ isServer ? '监听' : '目标' }}：</span>{{ targetSummary }}
-    </p>
-    <p class="fwd-stats">
-      收 {{ formatByteCount(stats.rxBytesTotal) }} / 发 {{ formatByteCount(stats.txBytesTotal) }}
-      <span class="muted">（转发通道）</span>
-    </p>
+    <div class="summary-card">
+      <div class="summary-row">
+        <span class="summary-key">{{ isServer ? '监听' : '目标' }}</span>
+        <span class="summary-value">{{ targetSummary }}</span>
+      </div>
+      <div class="stat-chips">
+        <span class="stat-chip">
+          <span class="stat-label">收</span>
+          <b>{{ formatByteCount(stats.rxBytesTotal) }}</b>
+        </span>
+        <span class="stat-chip">
+          <span class="stat-label">发</span>
+          <b>{{ formatByteCount(stats.txBytesTotal) }}</b>
+        </span>
+        <span v-if="isServer && active" class="stat-chip">
+          <span class="stat-label">设备</span>
+          <b>{{ connections.length }}/1</b>
+        </span>
+      </div>
+    </div>
 
-    <p v-if="visibleError" class="error" :title="error">{{ error }}</p>
-    <p v-else-if="state === 'opening'" class="hint">正在启动转发…</p>
-    <p v-else-if="!active" class="hint">打开通道后生效。</p>
-    <p v-else-if="isServer" class="hint">
-      服务端透传：唯一设备连接（{{ connections.length }}/1）。
-    </p>
+    <p v-if="visibleError" class="error" v-tip="error">{{ error }}</p>
+    <p v-else-if="state === 'opening'" class="hint">启动中…</p>
+    <p v-else-if="!active" class="hint">打开通道后生效</p>
 
     <ConnectionList
       v-if="isServer && active"
@@ -80,10 +86,6 @@ const visibleError = computed(() => (props.state === 'error' ? props.error : '')
       empty-text="等待设备接入"
       @disconnect="emit('disconnect', $event)"
     />
-
-    <p class="hint fwd-note">
-      双向原始透传，不经过格式解析；手动发送只写入源串口。
-    </p>
   </section>
 </template>
 
@@ -92,7 +94,7 @@ const visibleError = computed(() => (props.state === 'error' ? props.error : '')
   display: flex;
   flex: 0 1 auto;
   flex-direction: column;
-  gap: 1px;
+  gap: var(--space-1);
   min-height: 0;
   padding-bottom: var(--space-2);
   overflow: auto;
@@ -140,28 +142,69 @@ const visibleError = computed(() => (props.state === 'error' ? props.error : '')
   line-height: 1;
 }
 
-.target-line {
-  margin: 0;
+.summary-card {
+  display: grid;
+  gap: 5px;
+  padding: var(--space-1) var(--space-2);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-panel-alt);
+}
+
+.summary-row {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+  min-width: 0;
+  font-size: 11px;
+}
+
+.summary-key {
+  flex: none;
+  color: var(--color-text-muted);
+}
+
+.summary-value {
   overflow: hidden;
   color: var(--color-text);
   font-family: var(--font-mono);
-  font-size: 11px;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.fwd-stats {
-  margin: 0;
-  color: var(--color-text-muted);
+.stat-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+}
+
+.stat-chip {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+  padding: 1px 6px;
+  border: 1px solid var(--color-border);
+  border-radius: 3px;
+  background: var(--color-bg);
   font-family: var(--font-mono);
   font-size: 10px;
+}
+
+.stat-label {
+  color: var(--color-text-muted);
+  font-family: var(--font-ui);
+}
+
+.stat-chip b {
+  color: var(--color-text);
+  font-weight: 600;
 }
 
 .error {
   margin: 2px 0;
 }
 
-.fwd-note {
-  margin: 2px 0 0;
+.hint {
+  margin: 2px 0;
 }
 </style>

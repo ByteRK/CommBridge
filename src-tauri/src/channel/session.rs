@@ -128,19 +128,19 @@ impl Session {
         }
     }
 
-    /// Attributes a TX payload to the server-side connection it was sent to.
+    /// Attributes a TX payload to the server-side connection(s) it was sent to.
+    /// `Active`/`Broadcast` hit every connection for multi-client TCP servers.
     pub fn record_connection_tx(&mut self, target: SendTarget, bytes: usize) {
-        let connection_id = match target {
-            SendTarget::Connection(id) => id,
-            SendTarget::Active | SendTarget::Broadcast => match self.connections.as_slice() {
-                [only] => only.id,
-                _ => return,
-            },
+        let ids: Vec<ConnectionId> = match target {
+            SendTarget::Connection(id) => vec![id],
+            SendTarget::Active | SendTarget::Broadcast => {
+                self.connections.iter().map(|info| info.id).collect()
+            }
         };
-        if let Some(info) = self
+        for info in self
             .connections
             .iter_mut()
-            .find(|info| info.id == connection_id)
+            .filter(|info| ids.contains(&info.id))
         {
             info.tx_bytes = info.tx_bytes.saturating_add(bytes as u64);
         }
@@ -302,8 +302,7 @@ mod tests {
         let frames = session.feed_parser(&second);
         assert_eq!(frames.len(), 1);
         let text = session.format_frame(&frames[0], second.start_offset);
-        assert!(text.contains("02 41 42 03"));
-        assert!(text.contains("|.AB.|"));
+        assert_eq!(text, "02 41 42 03");
 
         // A format switch only changes rendering; the parser keeps its own state.
         session.format = DisplayFormat::Ascii;

@@ -154,7 +154,9 @@ mod tests {
     use tempfile::TempDir;
 
     use super::ConfigStore;
-    use crate::config::model::{AppConfig, LogConfig, Theme, UiConfig};
+    use crate::config::model::{
+        AppConfig, CommandGroup, CommandItem, LogConfig, Theme, UiConfig,
+    };
     use crate::transport::config::{
         ForwardConfig, SerialConfig, StopBits, TcpServerConfig, TransportConfig,
     };
@@ -175,6 +177,7 @@ mod tests {
                 target: TcpServerConfig {
                     bind_address: "127.0.0.1".to_string(),
                     listen_port: 9001,
+                    max_connections: Some(1),
                 },
             }),
             parser: "frameDelimiterExample".to_string(),
@@ -192,6 +195,15 @@ mod tests {
                 font_size_px: 15,
                 use_system_title_bar: true,
             },
+            commands: vec![CommandGroup {
+                id: 1,
+                name: "常用".to_string(),
+                items: vec![CommandItem {
+                    id: 2,
+                    content: "AA BB CC".to_string(),
+                    note: "回显测试".to_string(),
+                }],
+            }],
         }
     }
 
@@ -232,6 +244,7 @@ mod tests {
             sample_config().ui.use_system_title_bar
         );
         assert_eq!(view.config.ui.theme, Theme::Light);
+        assert_eq!(view.config.commands, sample_config().commands);
     }
 
     #[test]
@@ -247,6 +260,8 @@ mod tests {
         assert!(view.error.is_none());
         // Missing field: frameless (custom) titlebar stays the default.
         assert!(!view.config.ui.use_system_title_bar);
+        // Legacy configs have no commands; they default to an empty list.
+        assert!(view.config.commands.is_empty());
     }
 
     #[test]

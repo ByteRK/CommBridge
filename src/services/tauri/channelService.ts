@@ -12,7 +12,7 @@ import type {
   ConnectionListEvent,
   DisplayFormat,
   ForwardConfig,
-  HistoryView,
+  LocalAddress,
   LogOptions,
   LogState,
   ParserInfo,
@@ -95,20 +95,8 @@ export async function pickLogDirectory(): Promise<string | null> {
   return invoke<string | null>('pick_log_directory');
 }
 
-export async function listHistory(): Promise<HistoryView> {
-  return invoke<HistoryView>('list_history');
-}
-
-export async function setHistoryPinned(id: number, isPinned: boolean): Promise<HistoryView> {
-  return invoke<HistoryView>('set_history_pinned', { id, isPinned });
-}
-
-export async function deleteHistory(id: number): Promise<HistoryView> {
-  return invoke<HistoryView>('delete_history', { id });
-}
-
-export async function clearHistory(includePinned: boolean): Promise<HistoryView> {
-  return invoke<HistoryView>('clear_history', { includePinned });
+export async function listLocalAddresses(): Promise<LocalAddress[]> {
+  return invoke<LocalAddress[]>('list_local_addresses');
 }
 
 export async function listParsers(): Promise<ParserInfo[]> {
@@ -147,8 +135,4 @@ export function onAppNotice(handler: (payload: AppNoticeEvent) => void): Promise
 
 export function onLogStateChanged(handler: (payload: LogState) => void): Promise<UnlistenFn> {
   return listen<LogState>('log_state_changed', (event) => handler(event.payload));
-}
-
-export function onHistoryChanged(handler: (payload: HistoryView) => void): Promise<UnlistenFn> {
-  return listen<HistoryView>('history_changed', (event) => handler(event.payload));
 }

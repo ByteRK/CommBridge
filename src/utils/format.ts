@@ -21,17 +21,20 @@ export function formatByteCount(value: number): string {
   return `${(safe / (1024 * 1024 * 1024)).toFixed(2)} GiB`;
 }
 
-/** 接收窗口固定行首时间戳：HH:mm:ss.SSS（架构文档 7.1）。 */
-export function formatTimeHms(timestampMs: number): string {
+/** 收发回显行首时间戳：YYYY-MM-DD HH:mm:ss.SSS。 */
+export function formatTimestamp(timestampMs: number): string {
   if (!Number.isFinite(timestampMs) || timestampMs <= 0) {
-    return '--:--:--.---';
+    return '---- --:--:--.---';
   }
   const date = new Date(timestampMs);
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, '0');
+  const day = String(date.getDate()).padStart(2, '0');
   const hh = String(date.getHours()).padStart(2, '0');
   const mm = String(date.getMinutes()).padStart(2, '0');
   const ss = String(date.getSeconds()).padStart(2, '0');
   const ms = String(date.getMilliseconds()).padStart(3, '0');
-  return `${hh}:${mm}:${ss}.${ms}`;
+  return `${year}-${month}-${day} ${hh}:${mm}:${ss}.${ms}`;
 }
 
 export function channelStateLabel(state: ChannelState): string {

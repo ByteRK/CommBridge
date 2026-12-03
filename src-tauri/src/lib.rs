@@ -7,7 +7,6 @@ mod config;
 mod constants;
 mod error;
 mod format;
-mod history;
 mod ipc;
 mod logging;
 mod parser;
@@ -22,17 +21,60 @@ use tauri::Manager;
 use app::AppState;
 use channel::manager::ChannelManager;
 use config::ConfigStore;
-use history::HistoryStore;
+
+/// Runtime data lives in `<exe-dir>/data/` so config, logs and the WebView2
+/// profile do not litter the application directory. Falls back to the exe
+/// directory only when `data/` cannot be created/written.
+fn prepare_data_dir(exe_dir: &Path) -> PathBuf {
+    let data_dir = exe_dir.join("data");
+    if is_writable_dir(&data_dir) {
+        return data_dir;
+    }
+    exe_dir.to_path_buf()
+}
+
+/// Moves files created by older versions (`commbridge.config.json`,
+/// `webview-profile/`, `logs/`) into `data/` when possible.
+fn migrate_legacy_data(exe_dir: &Path, data_dir: &Path) {
+    if exe_dir == data_dir {
+        return;
+    }
+    for name in [
+        "commbridge.config.json",
+        "commbridge.config.invalid.json",
+        "commbridge.config.json.tmp",
+        "commbridge.history.jsonl",
+        ".commbridge.lock",
+        "webview-profile",
+        "logs",
+    ] {
+        let legacy = exe_dir.join(name);
+        let target = data_dir.join(name);
+        if !legacy.exists() {
+            continue;
+        }
+        if target.exists() {
+            // Stale root lock from an older version: the new lock lives in data/.
+            if name == ".commbridge.lock" {
+                let _ = std::fs::remove_file(&legacy);
+            }
+            continue;
+        }
+        // Directory moves can fail if WebView2 still holds the profile; a
+        // best-effort move is enough, new data always goes to data/.
+        let _ = std::fs::rename(&legacy, &target);
+    }
+}
 
 /// WebView2 fails to create a brand new profile under `%LOCALAPPDATA%` on some
-/// Windows hosts (security software / profile ACLs). The exe-adjacent profile
+/// Windows hosts (security software / profile ACLs). The data-adjacent profile
 /// is the portable default; fall back to the Tauri app-data path only when the
-/// exe directory is not writable.
+/// data directory is not writable.
 fn resolve_webview_profile(
     app: &tauri::App,
-    exe_dir: &Path,
+    data_dir: &Path,
 ) -> Result<PathBuf, Box<dyn std::error::Error>> {
-    let portable = exe_dir.join("webview-profile");
+    let portable = data_dir.join("webview-profile");
     if is_writable_dir(&portable) {
         return Ok(portable);
     }
@@ -66,17 +108,15 @@ pub fn run() -> tauri::Result<()> {
             let exe_dir = exe.parent().ok_or_else(|| {
                 std::io::Error::new(std::io::ErrorKind::NotFound, "可执行文件没有父目录")
             })?;
-            let config = Arc::new(ConfigStore::new(exe_dir));
+            let data_dir = prepare_data_dir(exe_dir);
+            migrate_legacy_data(exe_dir, &data_dir);
+            tracing::info!(path = %data_dir.display(), "using data directory");
+            let config = Arc::new(ConfigStore::new(&data_dir));
             let use_system_title_bar = config.view().config.ui.use_system_title_bar;
-            let history = Arc::new(HistoryStore::new(exe_dir));
-            let manager = ChannelManager::spawn(app.handle().clone(), history.clone());
-            app.manage(AppState {
-                manager,
-                config,
-                history,
-            });
+            let manager = ChannelManager::spawn(app.handle().clone());
+            app.manage(AppState { manager, config });
 
-            let profile = resolve_webview_profile(app, exe_dir)?;
+            let profile = resolve_webview_profile(app, &data_dir)?;
             tracing::info!(path = %profile.display(), "using WebView2 profile");
             let window = tauri::WebviewWindowBuilder::new(
                 app,
@@ -113,10 +153,7 @@ pub fn run() -> tauri::Result<()> {
             commands::log::stop_log,
             commands::log::set_log_options,
             commands::log::pick_log_directory,
-            commands::history::list_history,
-            commands::history::set_history_pinned,
-            commands::history::delete_history,
-            commands::history::clear_history,
+            commands::network::list_local_addresses,
             commands::parser::list_parsers,
             commands::parser::set_parser,
             commands::window::set_system_title_bar,

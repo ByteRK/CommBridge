@@ -14,6 +14,7 @@ pub enum ErrorCode {
     UdpBindFailed,
     WebSocketHandshakeFailed,
     ConnectionNotFound,
+    ConnectionLimitReached,
     InvalidHex,
     InvalidConfig,
     ConfigNotWritable,

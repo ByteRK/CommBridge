@@ -1,6 +1,6 @@
 [package]
 name = "commbridge"
-version = "0.7.0"
+version = "0.9.2"
 description = "CommBridge - multi-transport communication debugger"
 authors = ["CommBridge"]
 edition = "2021"
@@ -30,6 +30,7 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 chrono = { version = "0.4", features = ["clock"] }
 tauri-plugin-dialog = "2"
+local-ip-address = "0.6"
 
 [dev-dependencies]
 tempfile = "3"

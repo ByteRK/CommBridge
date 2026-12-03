@@ -4,12 +4,18 @@ use bytes::Bytes;
 use tauri::Emitter;
 
 use super::types::{AppNoticeEvent, ChannelStateEvent, ConnectionListEvent, StatsEvent};
-use super::ChannelManager;
+use super::{ChannelManager, PendingRx};
 use crate::channel::ring_buffer::DropNotice;
+use crate::constants::{
+    MAX_PENDING_RX_BYTES, RX_COALESCE_IDLE_MS, RX_COALESCE_MAX_HOLD_MS,
+};
 use crate::ipc::data_frame::{self, DataFrame, FrameKind};
+use crate::parser::Frame;
 use crate::transport::config::TransportKind;
 use crate::transport::{SendTarget, TransportEvent};
-use crate::types::{now_ms, ChannelRole, ChannelState, Direction};
+use crate::types::{
+    now_ms, ChannelRole, ChannelState, ConnectionId, Direction, DisplayFormat,
+};
 
 impl ChannelManager {
     pub(super) async fn handle_event(&mut self, role: ChannelRole, event: TransportEvent) {
@@ -21,6 +27,9 @@ impl ChannelManager {
                 self.emit_state(role, ChannelState::Open, None);
             }
             TransportEvent::Closed { reason } => {
+                // Deliver anything still inside the coalescing window first so
+                // a short final burst is not lost when the transport goes away.
+                self.flush_pending_rx();
                 if let Some(session) = self.session_mut(role) {
                     session.state = ChannelState::Closed;
                     session.connections.clear();
@@ -69,10 +78,11 @@ impl ChannelManager {
     async fn handle_rx(
         &mut self,
         role: ChannelRole,
-        connection_id: u32,
+        connection_id: ConnectionId,
         bytes: Bytes,
         received_at_ms: u64,
     ) {
+        // Raw forwarding must not wait for the display coalescing window.
         let needs_forward = match role {
             ChannelRole::Primary => self.forward.is_some(),
             ChannelRole::Forward => self.primary.is_some(),
@@ -82,30 +92,225 @@ impl ChannelManager {
         } else {
             None
         };
+        if let Some(session) = self.session_mut(role) {
+            session.record_connection_rx(connection_id, bytes.len());
+            session.record_rx(bytes.len());
+        }
+        self.queue_rx(role, connection_id, bytes, received_at_ms);
+        if let Some(payload) = forward_payload {
+            self.forward_payload(role, payload).await;
+        }
+    }
+
+    /// Appends a received chunk to the pending coalescing entry for its
+    /// role/connection. Consecutive chunks within the flush window are merged so
+    /// drivers that deliver one byte per read still produce one display block.
+    fn queue_rx(
+        &mut self,
+        role: ChannelRole,
+        connection_id: ConnectionId,
+        bytes: Bytes,
+        received_at_ms: u64,
+    ) {
+        if bytes.is_empty() {
+            return;
+        }
+        if let Some(pending) = self
+            .pending_rx
+            .iter_mut()
+            .rev()
+            .find(|pending| pending.role == role && pending.connection_id == connection_id)
+        {
+            pending.bytes.extend_from_slice(&bytes);
+            pending.last_at_ms = received_at_ms;
+        } else {
+            self.pending_rx.push(PendingRx {
+                role,
+                connection_id,
+                received_at_ms,
+                last_at_ms: received_at_ms,
+                bytes: bytes.to_vec(),
+            });
+        }
+        let total: usize = self.pending_rx.iter().map(|pending| pending.bytes.len()).sum();
+        if total >= MAX_PENDING_RX_BYTES {
+            self.flush_pending_rx();
+        }
+    }
+
+    /// Flushes bursts that have been idle long enough (or held for too long),
+    /// while leaving an actively growing burst for the next tick.
+    pub(super) fn flush_expired_rx(&mut self) {
+        if self.pending_rx.is_empty() {
+            return;
+        }
+        let now = now_ms();
+        let mut ready: Vec<PendingRx> = Vec::new();
+        let mut keep: Vec<PendingRx> = Vec::new();
+        for pending in std::mem::take(&mut self.pending_rx) {
+            let idle = now.saturating_sub(pending.last_at_ms) >= RX_COALESCE_IDLE_MS;
+            let held = now.saturating_sub(pending.received_at_ms) >= RX_COALESCE_MAX_HOLD_MS;
+            if idle || held {
+                ready.push(pending);
+            } else {
+                keep.push(pending);
+            }
+        }
+        self.pending_rx = keep;
+        for pending in ready {
+            self.process_rx(
+                pending.role,
+                pending.connection_id,
+                Bytes::from(pending.bytes),
+                pending.received_at_ms,
+            );
+        }
+    }
+
+    fn take_utf8_tail(&mut self, role: ChannelRole, connection_id: ConnectionId) -> Vec<u8> {
+        if let Some(index) = self
+            .utf8_tails
+            .iter()
+            .position(|(tail_role, tail_conn, _)| {
+                *tail_role == role && *tail_conn == connection_id
+            })
+        {
+            return self.utf8_tails.swap_remove(index).2;
+        }
+        Vec::new()
+    }
+
+    fn store_utf8_tail(&mut self, role: ChannelRole, connection_id: ConnectionId, tail: Vec<u8>) {
+        if tail.is_empty() {
+            return;
+        }
+        if let Some((_, _, existing)) = self
+            .utf8_tails
+            .iter_mut()
+            .find(|(tail_role, tail_conn, _)| {
+                *tail_role == role && *tail_conn == connection_id
+            })
+        {
+            *existing = tail;
+        } else {
+            self.utf8_tails.push((role, connection_id, tail));
+        }
+    }
+
+    pub(super) fn clear_utf8_tails(&mut self) {
+        self.utf8_tails.clear();
+    }
+
+    /// Incremental UTF-8 decoding across coalescing/parser boundaries. Returns
+    /// the displayable text and stores an incomplete trailing code point for the
+    /// next chunk instead of rendering replacement characters.
+    fn decode_utf8_stream(
+        &mut self,
+        role: ChannelRole,
+        connection_id: ConnectionId,
+        payload: &[u8],
+    ) -> String {
+        let tail = self.take_utf8_tail(role, connection_id);
+        let mut combined = Vec::with_capacity(tail.len() + payload.len());
+        combined.extend_from_slice(&tail);
+        combined.extend_from_slice(payload);
+        let mut output = String::with_capacity(combined.len());
+        let mut rest: &[u8] = &combined;
+        loop {
+            match std::str::from_utf8(rest) {
+                Ok(text) => {
+                    push_utf8_display_text(&mut output, text);
+                    break;
+                }
+                Err(error) => {
+                    let valid_len = error.valid_up_to();
+                    if valid_len > 0 {
+                        if let Ok(text) = std::str::from_utf8(&rest[..valid_len]) {
+                            push_utf8_display_text(&mut output, text);
+                        }
+                    }
+                    match error.error_len() {
+                        Some(invalid_len) => {
+                            output.push('.');
+                            rest = &rest[valid_len + invalid_len..];
+                        }
+                        None => {
+                            self.store_utf8_tail(role, connection_id, rest[valid_len..].to_vec());
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        output
+    }
+
+    /// Formats one parser frame for display/log. UTF-8 uses the streaming decoder
+    /// so a multibyte character split across chunks is not corrupted.
+    fn format_frame_text(
+        &mut self,
+        role: ChannelRole,
+        connection_id: ConnectionId,
+        frame: &Frame,
+        chunk_start_offset: u64,
+    ) -> Option<String> {
+        let format = self.session(role).map(|session| session.format)?;
+        if format == DisplayFormat::Utf8 {
+            Some(self.decode_utf8_stream(role, connection_id, &frame.payload))
+        } else {
+            self.session(role)
+                .map(|session| session.format_frame(frame, chunk_start_offset))
+        }
+    }
+
+    /// Turns every queued RX burst into display/log/ring entries. Called before
+    /// operations that must see all received data (close/send/replay/clear).
+    pub(super) fn flush_pending_rx(&mut self) {
+        if self.pending_rx.is_empty() {
+            return;
+        }
+        for pending in std::mem::take(&mut self.pending_rx) {
+            self.process_rx(
+                pending.role,
+                pending.connection_id,
+                Bytes::from(pending.bytes),
+                pending.received_at_ms,
+            );
+        }
+    }
+
+    fn process_rx(
+        &mut self,
+        role: ChannelRole,
+        connection_id: ConnectionId,
+        bytes: Bytes,
+        received_at_ms: u64,
+    ) {
         let base_seq = self.next_display_seq();
         let mut parsed_frames = Vec::new();
         let mut chunk_start_offset = 0_u64;
         let mut drop_notice = None;
         if let Some(session) = self.session_mut(role) {
-            session.record_connection_rx(connection_id, bytes.len());
             let chunk = session.make_rx_chunk(base_seq, bytes, received_at_ms, connection_id);
             chunk_start_offset = chunk.start_offset;
-            session.record_rx(chunk.payload.len());
             parsed_frames = session.feed_parser(&chunk);
             drop_notice = session.push_chunk(chunk);
         }
         let mut first_frame = true;
         for frame in parsed_frames {
+            let Some(text) =
+                self.format_frame_text(role, connection_id, &frame, chunk_start_offset)
+            else {
+                break;
+            };
+            if text.is_empty() {
+                continue;
+            }
             let seq = if first_frame {
                 first_frame = false;
                 base_seq
             } else {
                 self.next_display_seq()
-            };
-            let Some(text) = self.session(role).map(|session| {
-                session.format_frame(&frame, chunk_start_offset)
-            }) else {
-                break;
             };
             self.log_entry(Direction::Rx, role, connection_id, received_at_ms, &text);
             self.send_frame(DataFrame {
@@ -120,9 +325,6 @@ impl ChannelManager {
         }
         if let Some(notice) = drop_notice {
             self.handle_drop(role, notice);
-        }
-        if let Some(payload) = forward_payload {
-            self.forward_payload(role, payload).await;
         }
     }
 
@@ -184,6 +386,8 @@ impl ChannelManager {
     /// also refreshing each chunk's display sequence so later drop notices stay
     /// consistent.
     pub(super) fn replay_all(&mut self) {
+        self.flush_pending_rx();
+        self.clear_utf8_tails();
         self.send_reset();
         let mut frames = Vec::new();
         for role in [ChannelRole::Primary, ChannelRole::Forward] {
@@ -209,17 +413,19 @@ impl ChannelManager {
                 }
                 let mut first_frame = true;
                 for frame in parsed {
+                    let Some(text) =
+                        self.format_frame_text(role, connection_id, &frame, chunk_start_offset)
+                    else {
+                        break;
+                    };
+                    if text.is_empty() {
+                        continue;
+                    }
                     let seq = if first_frame {
                         first_frame = false;
                         base_seq
                     } else {
                         self.next_display_seq()
-                    };
-                    let Some(text) = self
-                        .session(role)
-                        .map(|session| session.format_frame(&frame, chunk_start_offset))
-                    else {
-                        break;
                     };
                     frames.push(DataFrame {
                         kind: FrameKind::Entry,
@@ -334,5 +540,18 @@ impl ChannelManager {
                 message,
             },
         );
+    }
+}
+
+/// Mirrors `format::format_utf8` sanitising rules for an already valid UTF-8
+/// slice: control characters become `.`, newlines/tabs are preserved.
+fn push_utf8_display_text(output: &mut String, text: &str) {
+    for character in text.chars() {
+        match character {
+            '\u{FFFD}' => output.push('.'),
+            '\n' | '\r' | '\t' => output.push(character),
+            value if value.is_control() => output.push('.'),
+            value => output.push(value),
+        }
     }
 }

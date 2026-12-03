@@ -38,27 +38,21 @@ pub fn encode_send(
 }
 
 fn format_hex(bytes: &[u8], start_offset: u64, show_offset: bool) -> String {
-    let mut output = String::with_capacity(bytes.len().saturating_mul(4));
+    let mut output = String::with_capacity(bytes.len().saturating_mul(3));
     for (line_index, chunk) in bytes.chunks(HEX_BYTES_PER_LINE).enumerate() {
+        if line_index > 0 {
+            output.push('\n');
+        }
         if show_offset {
             let offset = start_offset + (line_index * HEX_BYTES_PER_LINE) as u64;
             let _ = write!(output, "{offset:0width$X}  ", width = HEX_OFFSET_WIDTH);
         }
-        for byte in chunk {
-            let _ = write!(output, "{byte:02X} ");
+        for (index, byte) in chunk.iter().enumerate() {
+            if index > 0 {
+                output.push(' ');
+            }
+            let _ = write!(output, "{byte:02X}");
         }
-        for _ in chunk.len()..HEX_BYTES_PER_LINE {
-            output.push_str("   ");
-        }
-        output.push_str(" |");
-        for byte in chunk {
-            output.push(if is_printable_ascii(*byte) {
-                char::from(*byte)
-            } else {
-                '.'
-            });
-        }
-        output.push_str("|\n");
     }
     output
 }
@@ -147,17 +141,27 @@ mod tests {
     use crate::types::{DisplayFormat, LineEnding};
 
     #[test]
-    fn hex_with_offset_and_ascii_gutter() {
+    fn hex_with_offset_has_no_ascii_gutter() {
         let text = format_bytes(DisplayFormat::Hex, &[0x41, 0x00], 0x10, true);
-        assert!(text.starts_with("00000010  41 00"));
-        assert!(text.contains("|A.|"));
+        assert_eq!(text, "00000010  41 00");
+        assert!(!text.contains('|'));
     }
 
     #[test]
-    fn hex_without_offset() {
-        let text = format_bytes(DisplayFormat::Hex, &[0x41], 0, false);
-        assert!(text.starts_with("41 "));
+    fn hex_without_offset_is_space_separated_uppercase() {
+        let text = format_bytes(DisplayFormat::Hex, &[0x41, 0x0a, 0xff], 0, false);
+        assert_eq!(text, "41 0A FF");
         assert!(!text.contains("00000000"));
+    }
+
+    #[test]
+    fn long_hex_wraps_at_16_bytes_without_trailing_newline() {
+        let text = format_bytes(DisplayFormat::Hex, &[0; 18], 0, false);
+        let lines: Vec<&str> = text.split('\n').collect();
+        assert_eq!(lines.len(), 2);
+        assert_eq!(lines[0].split(' ').count(), 16);
+        assert_eq!(lines[1].split(' ').count(), 2);
+        assert!(!text.ends_with('\n'));
     }
 
     #[test]

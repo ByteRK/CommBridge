@@ -2,7 +2,7 @@
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import type { DisplayBlock } from '../display/displayBuffer';
 import type { ChannelState } from '../types/ipc';
-import { formatTimeHms } from '../utils/format';
+import { formatTimestamp } from '../utils/format';
 
 const props = defineProps<{
   blocks: DisplayBlock[];
@@ -22,6 +22,8 @@ const DATA_LINE_HEIGHT_FACTOR = 1.45;
 const PREFIX_LINE_HEIGHT_PX = 11 * 1.4;
 /** data margin-top(1) + block padding(2+3) + border-bottom(1)。 */
 const BLOCK_EXTRA_HEIGHT_PX = 1 + 2 + 3 + 1;
+/** 数据块左右内边距合计（var(--space-2) × 2）。 */
+const BLOCK_HORIZONTAL_PADDING_PX = 16;
 const OVERSCAN_LINES = 10;
 
 interface VirtualRow {
@@ -33,17 +35,79 @@ interface VirtualRow {
 const listRef = ref<HTMLElement | null>(null);
 const scrollTop = ref(0);
 const viewportHeight = ref(0);
+const viewportWidth = ref(0);
+/** 等宽字体一个字符的宽度（px），用于估算自动换行后的行数。 */
+const charWidth = ref(8);
+/** 中日韩宽字符相对半个 ASCII 字符的列数（通常约 1.7）。 */
+const wideCharColumns = ref(1.7);
 const following = ref(true);
 let lastFirstSeq: number | undefined;
 let resizeObserver: ResizeObserver | null = null;
 
-/** 累计前缀和：每块高度 = 前缀行 + N 行数据 × 行高 + 固定内边距。 */
+interface LineMeasure {
+  textLength: number;
+  maxColumns: number;
+  fontSize: number;
+  wideColumns: number;
+  lines: number;
+}
+const lineMeasureCache = new WeakMap<DisplayBlock, LineMeasure>();
+
+function isWideCodePoint(codePoint: number): boolean {
+  return (
+    (codePoint >= 0x1100 && codePoint <= 0x115f) ||
+    (codePoint >= 0x2e80 && codePoint <= 0xa4cf) ||
+    (codePoint >= 0xac00 && codePoint <= 0xd7a3) ||
+    (codePoint >= 0xf900 && codePoint <= 0xfaff) ||
+    (codePoint >= 0xfe30 && codePoint <= 0xfe4f) ||
+    (codePoint >= 0xff00 && codePoint <= 0xff60) ||
+    (codePoint >= 0xffe0 && codePoint <= 0xffe6) ||
+    (codePoint >= 0x1f300 && codePoint <= 0x1faff) ||
+    (codePoint >= 0x20000 && codePoint <= 0x3fffd)
+  );
+}
+
+/** 自动换行后的视觉行数估算（与 word-break: break-all 的换行一致）。 */
+function wrappedLineCount(block: DisplayBlock, maxColumns: number): number {
+  const cached = lineMeasureCache.get(block);
+  if (
+    cached &&
+    cached.textLength === block.text.length &&
+    cached.maxColumns === maxColumns &&
+    cached.fontSize === props.fontSizePx &&
+    cached.wideColumns === wideCharColumns.value
+  ) {
+    return cached.lines;
+  }
+  let lines = 0;
+  for (const line of block.text.split('\n')) {
+    let columns = 0;
+    for (const character of line) {
+      const codePoint = character.codePointAt(0) ?? 0;
+      columns += isWideCodePoint(codePoint) ? wideCharColumns.value : 1;
+    }
+    lines += Math.max(1, Math.ceil(columns / maxColumns));
+  }
+  const measured = Math.max(1, lines);
+  lineMeasureCache.set(block, {
+    textLength: block.text.length,
+    maxColumns,
+    fontSize: props.fontSizePx,
+    wideColumns: wideCharColumns.value,
+    lines: measured,
+  });
+  return measured;
+}
+
+/** 累计前缀和：每块高度 = 前缀行 + 换行后的行数 × 行高 + 固定内边距。 */
 const layout = computed(() => {
   const textLineHeight = props.fontSizePx * DATA_LINE_HEIGHT_FACTOR;
+  const contentWidth = Math.max(1, viewportWidth.value - BLOCK_HORIZONTAL_PADDING_PX);
+  const maxColumns = Math.max(1, Math.floor(contentWidth / Math.max(1, charWidth.value)));
   const rows: VirtualRow[] = [];
   let top = 0;
   for (const block of props.blocks) {
-    const lineCount = Math.max(1, block.text.split('\n').length);
+    const lineCount = wrappedLineCount(block, maxColumns);
     const height = PREFIX_LINE_HEIGHT_PX + BLOCK_EXTRA_HEIGHT_PX + lineCount * textLineHeight;
     rows.push({ block, top, height });
     top += height;
@@ -134,14 +198,39 @@ watch(
   { flush: 'post' },
 );
 
+/** 量取容器宽度与等宽字符宽度，供自动换行后的虚拟高度估算使用。 */
+function measureMetrics(): void {
+  const element = listRef.value;
+  if (!element) {
+    return;
+  }
+  viewportWidth.value = element.clientWidth;
+  const styles = getComputedStyle(element);
+  const canvas = document.createElement('canvas');
+  const context = canvas.getContext('2d');
+  if (!context) {
+    return;
+  }
+  context.font = `${styles.fontSize} ${styles.fontFamily}`;
+  const width = context.measureText('0000000000').width / 10;
+  if (Number.isFinite(width) && width > 0) {
+    charWidth.value = width;
+    const wideWidth = context.measureText('中'.repeat(10)).width / 10;
+    if (Number.isFinite(wideWidth) && wideWidth > width) {
+      wideCharColumns.value = wideWidth / width;
+    }
+  }
+}
+
 // 字号切换：行高与累计偏移重算；跟随状态下保持贴底。
 watch(
   () => props.fontSizePx,
   async () => {
+    await nextTick();
+    measureMetrics();
     if (!following.value) {
       return;
     }
-    await nextTick();
     scrollToBottom();
   },
 );
@@ -151,6 +240,7 @@ onMounted(() => {
   if (!element) {
     return;
   }
+  measureMetrics();
   viewportHeight.value = element.clientHeight;
   scrollTop.value = element.scrollTop;
   resizeObserver = new ResizeObserver(() => {
@@ -158,6 +248,7 @@ onMounted(() => {
     if (!target) {
       return;
     }
+    measureMetrics();
     viewportHeight.value = target.clientHeight;
     if (following.value) {
       scrollToBottom();
@@ -202,7 +293,7 @@ function blockClass(block: DisplayBlock): Record<string, boolean> {
         <button
           v-if="followPaused"
           class="ghost small follow-btn"
-          title="回到底部并恢复自动跟随"
+          v-tip="'回到底部并恢复自动跟随'"
           aria-label="回到底部并恢复自动跟随"
           @click="resumeFollow"
         >
@@ -223,7 +314,7 @@ function blockClass(block: DisplayBlock): Record<string, boolean> {
       <div v-if="blocks.length === 0" class="empty">
         <template v-if="state === 'open'">等待数据…</template>
         <template v-else-if="state === 'opening'">正在连接…</template>
-        <template v-else>通道未打开。打开通道后，接收数据与发送回显会显示在这里。</template>
+        <template v-else>通道未打开</template>
       </div>
       <div v-else class="virtual-body" :style="{ height: `${layout.totalHeight}px` }">
         <div
@@ -234,7 +325,7 @@ function blockClass(block: DisplayBlock): Record<string, boolean> {
           :style="{ top: `${row.top}px` }"
         >
           <div class="block-prefix">
-            <span class="timestamp">{{ formatTimeHms(row.block.receivedAtMs) }}</span>
+            <span class="timestamp">{{ formatTimestamp(row.block.receivedAtMs) }}</span>
             <span class="direction">{{ directionLabel(row.block.directionIndex) }}</span>
             <span class="role">{{ roleLabel(row.block.roleIndex) }}</span>
             <span v-if="row.block.connectionId > 0" class="conn">
@@ -287,7 +378,8 @@ function blockClass(block: DisplayBlock): Record<string, boolean> {
 .receive-list {
   flex: 1;
   min-height: 0;
-  overflow: auto;
+  overflow-x: hidden;
+  overflow-y: auto;
   font-family: var(--font-mono);
   font-size: var(--font-size-data);
   line-height: 1.45;
@@ -305,14 +397,15 @@ function blockClass(block: DisplayBlock): Record<string, boolean> {
 /* 虚拟滚动：总高度由 spacer 撑起，仅渲染可视区 + overscan 的行。 */
 .virtual-body {
   position: relative;
-  min-width: 100%;
+  width: 100%;
 }
 
 .block {
   position: absolute;
+  right: 0;
   left: 0;
-  width: max-content;
-  min-width: 100%;
+  width: auto;
+  min-width: 0;
   padding: 2px var(--space-2) 3px;
   border-bottom: 1px solid rgba(140, 140, 140, 0.16);
   box-shadow: inset 2px 0 0 transparent;
@@ -330,11 +423,14 @@ function blockClass(block: DisplayBlock): Record<string, boolean> {
 
 .block-prefix {
   display: flex;
+  flex-wrap: nowrap;
   align-items: center;
   gap: var(--space-2);
+  overflow: hidden;
   color: var(--color-text-muted);
   font-size: 11px;
   line-height: 1.4;
+  white-space: nowrap;
 }
 
 .timestamp {
@@ -376,8 +472,14 @@ function blockClass(block: DisplayBlock): Record<string, boolean> {
 .block-data {
   margin: 1px 0 0;
   color: var(--color-text);
-  white-space: pre;
-  overflow: visible;
+  /* 与容器保持同一等宽字体，虚拟滚动的高度估算才能和实际换行一致。 */
+  font-family: inherit;
+  font-size: inherit;
+  line-height: inherit;
+  /* 禁止横向滚动：过长内容按字符自动换行，虚拟高度按行数估算。 */
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: break-all;
 }
 
 .block.dir-tx .block-data {
