@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>CommBridge 图标预览</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+        --bg: #16171a;
+        --fg: #e8e9ed;
+        --muted: #9a9ca6;
+        --light-bg: #f5f5f5;
+        --light-fg: #2f3033;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        background: var(--bg);
+        color: var(--fg);
+        font-family: "Segoe UI", "SF Pro Text", system-ui, sans-serif;
+      }
+      header {
+        padding: 24px 32px 8px;
+      }
+      h1 {
+        margin: 0;
+        font-size: 16px;
+        font-weight: 600;
+      }
+      p {
+        margin: 6px 0 0;
+        font-size: 12px;
+        color: var(--muted);
+        line-height: 1.6;
+      }
+      code {
+        font-family: "Cascadia Mono", Consolas, monospace;
+        font-size: 11px;
+        color: #8ab8e6;
+      }
+      .row {
+        display: flex;
+        align-items: flex-end;
+        gap: 32px;
+        padding: 24px 32px 32px;
+        flex-wrap: wrap;
+        border-top: 1px solid rgba(255, 255, 255, 0.06);
+      }
+      .row.light {
+        background: var(--light-bg);
+        color: var(--light-fg);
+        border-top-color: rgba(0, 0, 0, 0.08);
+      }
+      .cell {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 8px;
+      }
+      .cell img {
+        display: block;
+      }
+      .cell span {
+        font-size: 11px;
+        color: inherit;
+        opacity: 0.6;
+        font-variant-numeric: tabular-nums;
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <h1>CommBridge 图标预览</h1>
+      <p>
+        源文件 <code>src-tauri/icons/source/commbridge-icon.svg</code>；改完 SVG 刷新本页即可。
+        重新生成打包图标：<code>npm run icons</code>，校验：<code>npm run icons:check</code>。
+      </p>
+    </header>
+    <div class="row" id="dark-row"></div>
+    <div class="row light" id="light-row"></div>
+
+    <script>
+      const SIZES = [256, 128, 64, 48, 32, 24, 16];
+      const SOURCE = '../../src-tauri/icons/source/commbridge-icon.svg';
+
+      for (const rowId of ['dark-row', 'light-row']) {
+        const row = document.getElementById(rowId);
+        for (const size of SIZES) {
+          const cell = document.createElement('div');
+          cell.className = 'cell';
+
+          const img = new Image();
+          img.src = SOURCE;
+          img.width = size;
+          img.height = size;
+          img.alt = `图标 ${size} 像素`;
+
+          const label = document.createElement('span');
+          label.textContent = `${size}px`;
+
+          cell.append(img, label);
+          row.append(cell);
+        }
+      }
+    </script>
+  </body>
+</html>

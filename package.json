@@ -7,7 +7,9 @@
     "dev": "vite",
     "build": "vue-tsc --noEmit && vite build",
     "preview": "vite preview",
-    "tauri": "tauri"
+    "tauri": "tauri",
+    "icons": "node tools/icon/build-icons.mjs",
+    "icons:check": "node tools/icon/check-icons.mjs"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.0.0",

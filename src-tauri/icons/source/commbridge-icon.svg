@@ -1,0 +1,65 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="tile" x1="0.1" y1="0" x2="0.9" y2="1">
+      <stop offset="0" stop-color="#2E3E52"/>
+      <stop offset="0.5" stop-color="#1A2430"/>
+      <stop offset="1" stop-color="#0B1015"/>
+    </linearGradient>
+    <linearGradient id="sheen" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#A8D0FF" stop-opacity="0.16"/>
+      <stop offset="0.4" stop-color="#A8D0FF" stop-opacity="0.02"/>
+      <stop offset="1" stop-color="#000000" stop-opacity="0"/>
+    </linearGradient>
+    <radialGradient id="halo" cx="0.5" cy="0.5" r="0.45">
+      <stop offset="0" stop-color="#3F8BFF" stop-opacity="0.18"/>
+      <stop offset="1" stop-color="#3F8BFF" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="steel" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#FBFDFF"/>
+      <stop offset="0.42" stop-color="#DCE7F3"/>
+      <stop offset="0.82" stop-color="#B4C6DA"/>
+      <stop offset="1" stop-color="#92A7BE"/>
+    </linearGradient>
+    <linearGradient id="flow" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#57D6FF"/>
+      <stop offset="0.5" stop-color="#4A9EFF"/>
+      <stop offset="1" stop-color="#7C86FF"/>
+    </linearGradient>
+    <filter id="deckShadow" x="-15%" y="-90%" width="130%" height="320%">
+      <feDropShadow dx="0" dy="16" stdDeviation="18" flood-color="#000000" flood-opacity="0.42"/>
+    </filter>
+    <filter id="towerShadow" x="-50%" y="-30%" width="200%" height="170%">
+      <feDropShadow dx="0" dy="10" stdDeviation="12" flood-color="#000000" flood-opacity="0.38"/>
+    </filter>
+    <filter id="cableGlow" x="-30%" y="-30%" width="160%" height="160%">
+      <feDropShadow dx="0" dy="0" stdDeviation="13" flood-color="#2F7BFF" flood-opacity="0.42"/>
+    </filter>
+  </defs>
+
+  <rect x="40" y="40" width="944" height="944" rx="212" fill="url(#tile)"/>
+  <rect x="40" y="40" width="944" height="944" rx="212" fill="url(#halo)"/>
+  <rect x="40" y="40" width="944" height="944" rx="212" fill="url(#sheen)"/>
+  <rect x="45" y="45" width="934" height="934" rx="207" fill="none" stroke="#C4E2FF" stroke-opacity="0.16" stroke-width="5"/>
+
+  <g transform="translate(512,512) scale(1.02) translate(-512,-512) translate(0,-30)">
+    <!-- hangers (dug under the main cable so their tops are hidden) -->
+    <g stroke="#DCECFF" stroke-opacity="0.5" stroke-width="10" stroke-linecap="round">
+      <path d="M 410 396 V 700"/>
+      <path d="M 464 416 V 700"/>
+      <path d="M 560 416 V 700"/>
+      <path d="M 614 396 V 700"/>
+    </g>
+
+    <!-- main cable -->
+    <path d="M186 716 C 258 456, 306 372, 352 368 Q 512 496, 672 368 C 718 372, 766 456, 838 716"
+          fill="none" stroke="url(#flow)" stroke-width="36" stroke-linecap="round" filter="url(#cableGlow)"/>
+
+    <!-- towers -->
+    <path d="M312 728 L318 372 Q318 348 342 348 L362 348 Q386 348 386 372 L392 728 Z" fill="url(#steel)" filter="url(#towerShadow)"/>
+    <path d="M632 728 L638 372 Q638 348 662 348 L682 348 Q706 348 706 372 L712 728 Z" fill="url(#steel)" filter="url(#towerShadow)"/>
+
+    <!-- deck -->
+    <rect x="164" y="688" width="696" height="58" rx="29" fill="url(#steel)" filter="url(#deckShadow)"/>
+    <rect x="182" y="692" width="660" height="4" rx="2" fill="#FFFFFF" fill-opacity="0.45"/>
+  </g>
+</svg>

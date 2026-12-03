@@ -53,8 +53,26 @@ npm run tauri build
 
 ### 图标
 
-`src-tauri/icons/` 已包含 32/128/256 png 与 `icon.ico`，`tauri.conf.json` 已引用。
-修改图标后可用 `npx tauri icon <1024x1024.png>` 重新生成全套。
+图标为深色圆角磁贴上的悬索桥：钢白色桥面与桥塔、品牌蓝渐变主缆
+（`#57D6FF → #4A9EFF → #7C86FF`），对应“在串口与网络之间搭桥”的产品定位，
+小尺寸下靠“桥面 + 双塔 + 主缆”的剪影保持可辨认。
+
+唯一源文件是 `src-tauri/icons/source/commbridge-icon.svg`；`src-tauri/icons/` 下的
+PNG / ICO / ICNS / Windows Store `Square*Logo.png` 全部由 Tauri CLI 从它栅格化生成，
+**不要手改产物**。
+
+```bash
+npm run icons        # 重新生成全套图标（并清理桌面端用不到的 android/ios 产物）
+npm run icons:check  # 校验 PNG 尺寸 / RGBA / ICO 档位
+```
+
+改图细节（磁贴、主缆、吊索图层、桥塔 R24 圆角等）见 `tools/icon/README.md`；
+`tools/icon/preview.html` 可在浏览器里按 16–256px 预览。`tauri.conf.json` 引用
+32 / 128 / 128@2x / ico 四个文件。
+
+图标资源需要重新构建应用后才会写进 exe / 安装包；`src-tauri/build.rs` 已对
+`icons/icon.ico` 等文件声明 `cargo:rerun-if-changed`，增量构建即可重新嵌入，
+不必 `cargo clean`。
 
 ## Linux
 
@@ -81,7 +99,7 @@ npm run tauri build
 ```bash
 brew install node rust
 npm ci
-npx tauri icon src-tauri/icons/icon.png   # 生成 icon.icns
+# icon.icns 已随仓库提供；若改动图标，用上文命令重新生成
 npm run tauri build
 # .app：src-tauri/target/release/bundle/macos/CommBridge.app
 # dmg：src-tauri/target/release/bundle/dmg/CommBridge_<version>_aarch64.dmg
