@@ -21,7 +21,7 @@ use crate::constants::{
 use crate::error::{ErrorCode, TransportError};
 
 use super::config::{TransportConfig, WsClientConfig};
-use super::reconnect::{sleep_or_cancel, Backoff};
+use super::reconnect::{session_was_stable, sleep_or_cancel, Backoff};
 use super::{
     emit_stream_data, emit_transport_error, EventSink, SendTarget, Transport, TransportEvent,
 };
@@ -137,7 +137,11 @@ async fn run_client(
         match connect {
             Ok(Ok((stream, _response))) => {
                 events.send(TransportEvent::Opened).await;
+                let connected_at = std::time::Instant::now();
                 run_connected(stream, &config, &events, &mut commands, &cancel).await;
+                if session_was_stable(connected_at.elapsed()) {
+                    backoff.reset();
+                }
                 events
                     .send(TransportEvent::Closed {
                         reason: "WebSocket 连接断开".to_string(),

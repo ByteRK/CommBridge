@@ -7,6 +7,7 @@ use super::types::{AppNoticeEvent, ChannelStateEvent, ConnectionListEvent, Stats
 use super::{ChannelManager, PendingRx};
 use crate::channel::ring_buffer::DropNotice;
 use crate::constants::{
+    DISPLAY_BUDGET_BYTES_PER_S, DISPLAY_BUDGET_BURST_BYTES, DISPLAY_LIMIT_NOTICE_INTERVAL_MS,
     MAX_PENDING_RX_BYTES, RX_COALESCE_IDLE_MS, RX_COALESCE_MAX_HOLD_MS,
 };
 use crate::ipc::data_frame::{self, DataFrame, FrameKind};
@@ -313,15 +314,17 @@ impl ChannelManager {
                 self.next_display_seq()
             };
             self.log_entry(Direction::Rx, role, connection_id, received_at_ms, &text);
-            self.send_frame(DataFrame {
-                kind: FrameKind::Entry,
-                role,
-                direction: Direction::Rx,
-                seq,
-                received_at_ms,
-                connection_id,
-                payload: text.into_bytes(),
-            });
+            if self.take_display_budget(text.len(), role) {
+                self.send_frame(DataFrame {
+                    kind: FrameKind::Entry,
+                    role,
+                    direction: Direction::Rx,
+                    seq,
+                    received_at_ms,
+                    connection_id,
+                    payload: text.into_bytes(),
+                });
+            }
         }
         if let Some(notice) = drop_notice {
             self.handle_drop(role, notice);
@@ -460,6 +463,43 @@ impl ChannelManager {
             connection_id: 0,
             payload: Vec::new(),
         });
+    }
+
+    /// Token bucket in front of the display IPC path. A peer that floods the
+    /// channel would otherwise queue gigabytes inside the webview; bytes above
+    /// the budget are skipped for display only (ring buffer and log keep them).
+    pub(super) fn take_display_budget(&mut self, bytes: usize, role: ChannelRole) -> bool {
+        let now = now_ms();
+        let elapsed_ms = now.saturating_sub(self.display_budget_at_ms);
+        self.display_budget_at_ms = now;
+        self.display_budget = (self.display_budget
+            + DISPLAY_BUDGET_BYTES_PER_S * (elapsed_ms as f64 / 1000.0))
+            .min(DISPLAY_BUDGET_BURST_BYTES);
+        if bytes as f64 <= self.display_budget {
+            self.display_budget -= bytes as f64;
+            true
+        } else {
+            self.display_dropped_bytes = self.display_dropped_bytes.saturating_add(bytes as u64);
+            self.report_display_limit(role);
+            false
+        }
+    }
+
+    /// Tells the user once per interval that the display is behind, so a silent
+    /// gap in the receive window never looks like a transport problem.
+    fn report_display_limit(&mut self, role: ChannelRole) {
+        let now = now_ms();
+        if now.saturating_sub(self.display_notice_at_ms) < DISPLAY_LIMIT_NOTICE_INTERVAL_MS {
+            return;
+        }
+        self.display_notice_at_ms = now;
+        let dropped = std::mem::take(&mut self.display_dropped_bytes);
+        self.emit_notice(
+            "warning",
+            "displayLimited",
+            format!("数据速率过高，显示已限流（跳过 {dropped} 字节）；原始数据仍保留在缓冲区与日志中"),
+            Some(role),
+        );
     }
 
     pub(super) fn send_frame(&mut self, frame: DataFrame) {

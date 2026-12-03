@@ -14,7 +14,7 @@ use crate::error::{ErrorCode, TransportError};
 use crate::types::{now_ms, Direction};
 
 use super::config::{TcpClientConfig, TransportConfig};
-use super::reconnect::{sleep_or_cancel, Backoff};
+use super::reconnect::{session_was_stable, sleep_or_cancel, Backoff};
 use super::{EventSink, SendTarget, Transport, TransportEvent};
 
 enum ClientCommand {
@@ -111,7 +111,11 @@ async fn run_client(
         match connect {
             Ok(Ok(stream)) => {
                 events.send(TransportEvent::Opened).await;
+                let connected_at = std::time::Instant::now();
                 run_connected(stream, &events, &mut commands, &cancel).await;
+                if session_was_stable(connected_at.elapsed()) {
+                    backoff.reset();
+                }
                 events
                     .send(TransportEvent::Closed {
                         reason: "TCP 连接断开".to_string(),

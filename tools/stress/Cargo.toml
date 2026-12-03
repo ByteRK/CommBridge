@@ -1,0 +1,24 @@
+[package]
+name = "commbridge-stress"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Out-of-tree load generator for CommBridge (not part of the app build)"
+
+# Deliberately NOT a workspace member of src-tauri: `cargo build` / `tauri build`
+# never compiles this crate, and CI does not build it.
+[workspace]
+
+[dependencies]
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "sync", "time", "io-util", "process"] }
+tokio-tungstenite = { version = "0.24", features = ["rustls-tls-webpki-roots"] }
+futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
+serialport = "4"
+serde_json = "1"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_System_Threading",
+    "Win32_System_ProcessStatus",
+] }

@@ -16,7 +16,8 @@ use serialport::{
 use tokio_util::sync::CancellationToken;
 
 use crate::constants::{
-    MAX_READ_CHUNK_BYTES, SERIAL_READ_TIMEOUT_MS, SERIAL_WRITE_POLL_MS, TRANSPORT_QUEUE_CAPACITY,
+    MAX_READ_CHUNK_BYTES, SERIAL_ERROR_RETRY_MS, SERIAL_MAX_CONSECUTIVE_ERRORS,
+    SERIAL_READ_TIMEOUT_MS, SERIAL_WRITE_POLL_MS, TRANSPORT_QUEUE_CAPACITY,
 };
 use crate::error::{ErrorCode, TransportError};
 use crate::types::{now_ms, Direction};
@@ -193,6 +194,7 @@ fn serial_read_loop(
 ) {
     events.blocking_send(TransportEvent::Opened);
     let mut buffer = vec![0_u8; MAX_READ_CHUNK_BYTES];
+    let mut consecutive_errors = 0_u32;
 
     loop {
         if cancel.is_cancelled() {
@@ -201,8 +203,12 @@ fn serial_read_loop(
         match port.read(&mut buffer) {
             // A zero-byte read must not spin the CPU; some drivers report it
             // while the line is idle or the peer has gone away.
-            Ok(0) => std::thread::sleep(Duration::from_millis(1)),
+            Ok(0) => {
+                consecutive_errors = 0;
+                std::thread::sleep(Duration::from_millis(1));
+            }
             Ok(count) => {
+                consecutive_errors = 0;
                 let bytes = Bytes::copy_from_slice(&buffer[..count]);
                 events.blocking_send(TransportEvent::Data {
                     connection_id: 0,
@@ -211,18 +217,35 @@ fn serial_read_loop(
                     received_at_ms: now_ms(),
                 });
             }
-            Err(error) if error.kind() == std::io::ErrorKind::TimedOut => {}
+            Err(error) if error.kind() == std::io::ErrorKind::TimedOut => {
+                consecutive_errors = 0;
+            }
+            // Overrun / framing errors are reported once and then retried: a
+            // burst on the line must not tear down the session. Only a
+            // persistent failure (unplugged adapter) closes the channel.
             Err(error) => {
-                events.blocking_send(TransportEvent::Error {
-                    error: TransportError::new(
-                        ErrorCode::Internal,
-                        format!("串口读取失败: {error}"),
-                    ),
-                });
-                events.blocking_send(TransportEvent::Closed {
-                    reason: "串口读取失败".to_string(),
-                });
-                return;
+                consecutive_errors += 1;
+                if consecutive_errors == 1 {
+                    events.blocking_send(TransportEvent::Error {
+                        error: TransportError::new(
+                            ErrorCode::Internal,
+                            format!("串口读取错误，正在重试: {error}"),
+                        ),
+                    });
+                }
+                if consecutive_errors >= SERIAL_MAX_CONSECUTIVE_ERRORS {
+                    events.blocking_send(TransportEvent::Error {
+                        error: TransportError::new(
+                            ErrorCode::Internal,
+                            format!("串口读取连续失败 {consecutive_errors} 次: {error}"),
+                        ),
+                    });
+                    events.blocking_send(TransportEvent::Closed {
+                        reason: "串口读取失败".to_string(),
+                    });
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(SERIAL_ERROR_RETRY_MS));
             }
         }
     }
@@ -259,7 +282,6 @@ fn serial_write_loop(
                     cancel.cancel();
                     return;
                 }
-                let _ = port.flush();
             }
             Err(std_mpsc::RecvTimeoutError::Timeout) => {
                 if cancel.is_cancelled() {
@@ -269,6 +291,8 @@ fn serial_write_loop(
             Err(std_mpsc::RecvTimeoutError::Disconnected) => break,
         }
     }
+    // Drain whatever the driver still holds before the port handle is dropped.
+    let _ = port.flush();
 }
 
 #[cfg(test)]

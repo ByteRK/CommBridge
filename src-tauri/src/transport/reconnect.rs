@@ -12,7 +12,12 @@ use crate::transport::config::ReconnectConfig;
 /// raised to 100 ms so a dead peer cannot be hammered in a tight loop.
 const MIN_DELAY_MS: u64 = 100;
 
+/// A session that stayed up this long is considered healthy; its reconnect
+/// starts again from the initial delay instead of the grown backoff.
+const STABLE_SESSION_MS: u64 = 5_000;
+
 pub(crate) struct Backoff {
+    initial_ms: u64,
     next_ms: u64,
     max_ms: u64,
 }
@@ -21,6 +26,7 @@ impl Backoff {
     pub(crate) fn new(config: &ReconnectConfig) -> Self {
         let next_ms = config.initial_delay_ms.max(MIN_DELAY_MS);
         Self {
+            initial_ms: next_ms,
             next_ms,
             max_ms: config.max_delay_ms.max(next_ms),
         }
@@ -32,6 +38,18 @@ impl Backoff {
         self.next_ms = self.next_ms.saturating_mul(2).min(self.max_ms);
         delay
     }
+
+    /// Called after a connection lived long enough to be useful, so a transient
+    /// drop does not inherit the backoff of an earlier outage.
+    pub(crate) fn reset(&mut self) {
+        self.next_ms = self.initial_ms;
+    }
+}
+
+/// Whether a session lasted long enough to count as healthy rather than as a
+/// flapping server.
+pub(crate) fn session_was_stable(elapsed: Duration) -> bool {
+    elapsed >= Duration::from_millis(STABLE_SESSION_MS)
 }
 
 /// Sleeps for `delay_ms`, returning `false` when cancellation fired first so the
@@ -45,7 +63,9 @@ pub(crate) async fn sleep_or_cancel(delay_ms: u64, cancel: &CancellationToken) -
 
 #[cfg(test)]
 mod tests {
-    use super::{sleep_or_cancel, Backoff};
+    use std::time::Duration;
+
+    use super::{session_was_stable, sleep_or_cancel, Backoff};
     use crate::transport::config::ReconnectConfig;
     use tokio_util::sync::CancellationToken;
 
@@ -79,5 +99,20 @@ mod tests {
         let cancel = CancellationToken::new();
         cancel.cancel();
         assert!(!sleep_or_cancel(10_000, &cancel).await);
+    }
+
+    #[test]
+    fn reset_returns_to_the_initial_delay() {
+        let mut backoff = Backoff::new(&config(200, 2000));
+        assert_eq!(backoff.take_delay_ms(), 200);
+        assert_eq!(backoff.take_delay_ms(), 400);
+        backoff.reset();
+        assert_eq!(backoff.take_delay_ms(), 200);
+    }
+
+    #[test]
+    fn only_a_long_lived_session_counts_as_stable() {
+        assert!(!session_was_stable(Duration::from_millis(1_000)));
+        assert!(session_was_stable(Duration::from_millis(5_000)));
     }
 }

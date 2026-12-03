@@ -17,8 +17,8 @@ use tokio::sync::mpsc;
 
 use crate::channel::session::{ChannelSnapshot, ChannelStats, Session};
 use crate::constants::{
-    DEFAULT_BUFFER_LIMIT_BYTES, MANAGER_COMMAND_CAPACITY, MANAGER_EVENT_CAPACITY,
-    MAX_BUFFER_LIMIT_BYTES, MIN_BUFFER_LIMIT_BYTES, RX_FLUSH_TICK_MS,
+    DEFAULT_BUFFER_LIMIT_BYTES, DISPLAY_BUDGET_BURST_BYTES, MANAGER_COMMAND_CAPACITY,
+    MANAGER_EVENT_CAPACITY, MAX_BUFFER_LIMIT_BYTES, MIN_BUFFER_LIMIT_BYTES, RX_FLUSH_TICK_MS,
     STATS_EMIT_INTERVAL_MS,
 };
 use crate::error::{AppError, ErrorCode};
@@ -66,6 +66,11 @@ pub struct ChannelManager {
     /// until the next chunk completes the code point, so coalescing boundaries
     /// never corrupt multibyte text.
     utf8_tails: Vec<(ChannelRole, ConnectionId, Vec<u8>)>,
+    /// Token bucket for the display IPC path (bytes currently allowed).
+    display_budget: f64,
+    display_budget_at_ms: u64,
+    display_dropped_bytes: u64,
+    display_notice_at_ms: u64,
 }
 
 impl ChannelManager {
@@ -90,6 +95,10 @@ impl ChannelManager {
             log_dropped_reported: false,
             pending_rx: Vec::new(),
             utf8_tails: Vec::new(),
+            display_budget: DISPLAY_BUDGET_BURST_BYTES,
+            display_budget_at_ms: now_ms(),
+            display_dropped_bytes: 0,
+            display_notice_at_ms: 0,
         };
         tauri::async_runtime::spawn(manager.run());
         ManagerHandle::new(command_tx)

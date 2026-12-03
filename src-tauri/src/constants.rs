@@ -30,10 +30,21 @@ pub const MANAGER_COMMAND_CAPACITY: usize = 16;
 pub const MANAGER_EVENT_CAPACITY: usize = 1024;
 pub const TRANSPORT_QUEUE_CAPACITY: usize = 64;
 
+/// The webview cannot render faster than roughly this rate. Display frames above
+/// the budget are skipped so a flooding peer cannot grow the IPC backlog into
+/// gigabytes; raw bytes stay in the ring buffer and the log.
+pub const DISPLAY_BUDGET_BYTES_PER_S: f64 = 6.0 * 1024.0 * 1024.0;
+pub const DISPLAY_BUDGET_BURST_BYTES: f64 = 12.0 * 1024.0 * 1024.0;
+pub const DISPLAY_LIMIT_NOTICE_INTERVAL_MS: u64 = 2_000;
+
 pub const SERIAL_READ_TIMEOUT_MS: u64 = 10;
 /// How long the serial writer waits for the next queued frame before checking
 /// for cancellation on an idle link.
 pub const SERIAL_WRITE_POLL_MS: u64 = 50;
+/// A read error (overrun/framing) is retried; only this many consecutive
+/// failures without a successful read are treated as a dead port.
+pub const SERIAL_MAX_CONSECUTIVE_ERRORS: u32 = 20;
+pub const SERIAL_ERROR_RETRY_MS: u64 = 20;
 pub const TCP_CONNECT_TIMEOUT_MS: u64 = 5000;
 pub const WS_CONNECT_TIMEOUT_MS: u64 = 8000;
 pub const WS_DEFAULT_PING_INTERVAL_MS: u64 = 15000;
