@@ -1,7 +1,7 @@
 // 前端常量：高频刷新间隔、配置持久化防抖、布局与字号等。
 
-/** 阶段 6 UI 版本号（与发布版本保持一致）。 */
-export const APP_VERSION = '0.6.0';
+/** 阶段 6+ UI 版本号（与发布版本保持一致）。 */
+export const APP_VERSION = '0.7.0';
 
 /** 默认接收显示解析器名称（与后端 parser registry 保持一致）。 */
 export const DEFAULT_PARSER_NAME = 'passThrough';

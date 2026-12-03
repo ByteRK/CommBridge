@@ -9,6 +9,7 @@ import LogPanel from './components/LogPanel.vue';
 import ReceivePanel from './components/ReceivePanel.vue';
 import SendPanel from './components/SendPanel.vue';
 import StatusBar from './components/StatusBar.vue';
+import TitleBar from './components/TitleBar.vue';
 import TransportConfigPanel from './components/TransportConfigPanel.vue';
 import {
   APP_VERSION,
@@ -70,6 +71,11 @@ import {
   startLog,
   stopLog,
 } from './services/tauri/channelService';
+import {
+  isWindowMaximized,
+  setSystemTitleBar,
+  toggleMaximizeWindow,
+} from './services/tauri/windowService';
 import type {
   AppConfig,
   ChannelState,
@@ -124,6 +130,9 @@ const transportKind = ref<TransportKind>('serial');
 /** 7 种传输的参数草稿（扁平结构，切换类型不丢已填值）。 */
 const draft = reactive(createDefaultDraft());
 const theme = ref<Theme>('dark');
+/** true 使用系统标题栏；false（默认）使用自绘无边框标题栏。 */
+const useSystemTitleBar = ref(false);
+const titleBarBusy = ref(false);
 const format = ref<DisplayFormat>('ascii');
 const showHexOffset = ref(false);
 
@@ -365,6 +374,7 @@ function buildAppConfig(): AppConfig {
       bufferLimitBytes: Math.round(bufferLimitMiB.value * MIB_BYTES),
       columnWidthsPx: [columnWidths.value[0], columnWidths.value[1]],
       fontSizePx: fontSizePx.value,
+      useSystemTitleBar: useSystemTitleBar.value,
     },
   };
 }
@@ -402,6 +412,8 @@ function applyConfig(config: AppConfig): void {
   applyTheme(config.ui.theme);
   format.value = config.ui.format;
   showHexOffset.value = config.ui.showHexOffset;
+  useSystemTitleBar.value = config.ui.useSystemTitleBar;
+  void syncSystemTitleBar(useSystemTitleBar.value);
   parserName.value = resolveParserName(config.parser);
   bufferLimitMiB.value = config.ui.bufferLimitBytes / MIB_BYTES;
   const widths = config.ui.columnWidthsPx;
@@ -583,6 +595,58 @@ function handleKindChange(kind: TransportKind): void {
 function toggleTheme(): void {
   applyTheme(theme.value === 'dark' ? 'light' : 'dark');
   schedulePersist();
+}
+
+// ---------------------------------------------------------------------------
+// 标题栏模式：系统装饰 / 自绘无边框（运行时切换并持久化）
+// ---------------------------------------------------------------------------
+
+async function syncSystemTitleBar(enabled: boolean): Promise<void> {
+  try {
+    await setSystemTitleBar(enabled);
+  } catch (error) {
+    noticeMessage.value = describeError(error);
+  }
+}
+
+async function applySystemTitleBar(enabled: boolean): Promise<boolean> {
+  if (titleBarBusy.value) {
+    return false;
+  }
+  titleBarBusy.value = true;
+  try {
+    if (enabled) {
+      // 无边框最大化时切回系统标题栏，先还原窗口避免系统边框边缘异常。
+      try {
+        if (await isWindowMaximized()) {
+          await toggleMaximizeWindow();
+        }
+      } catch {
+        // 还原失败不阻塞标题栏切换。
+      }
+    }
+    await setSystemTitleBar(enabled);
+    useSystemTitleBar.value = enabled;
+    schedulePersist();
+    return true;
+  } catch (error) {
+    noticeMessage.value = describeError(error);
+    return false;
+  } finally {
+    titleBarBusy.value = false;
+  }
+}
+
+async function handleSystemTitleBarToggle(event: Event): Promise<void> {
+  const input = event.target as HTMLInputElement;
+  const applied = await applySystemTitleBar(input.checked);
+  if (!applied) {
+    input.checked = useSystemTitleBar.value;
+  }
+}
+
+function handleWindowError(message: string): void {
+  noticeMessage.value = message;
 }
 
 // ---------------------------------------------------------------------------
@@ -1244,8 +1308,13 @@ onUnmounted(() => {
 
 <template>
   <div class="app-shell" :class="{ 'is-resizing': draggingSide !== null }">
+    <TitleBar
+      v-if="!useSystemTitleBar"
+      :theme="theme"
+      @window-error="handleWindowError"
+    />
     <header class="toolbar">
-      <div class="brand">
+      <div v-if="useSystemTitleBar" class="brand">
         <span class="brand-name">CommBridge</span>
         <span class="brand-version">v{{ APP_VERSION }}</span>
       </div>
@@ -1302,6 +1371,16 @@ onUnmounted(() => {
       <button class="ghost small" @click="toggleTheme">
         {{ theme === 'dark' ? '☾ 深色' : '☀ 浅色' }}
       </button>
+      <label class="toolbar-check" title="关闭时使用自绘无边框标题栏">
+        <input
+          type="checkbox"
+          :checked="useSystemTitleBar"
+          :disabled="titleBarBusy"
+          aria-label="使用系统标题栏"
+          @change="handleSystemTitleBarToggle"
+        />
+        系统标题栏
+      </label>
       <button
         class="ghost small"
         :class="{ active: leftPanelVisible }"
@@ -1385,7 +1464,7 @@ onUnmounted(() => {
           <p v-if="noticeMessage" class="notice">{{ noticeMessage }}</p>
           <p v-if="configPath" class="config-path" :title="configPath">配置：{{ configPath }}</p>
           <p v-if="!persistenceEnabled" class="notice">配置目录不可写，本次仅内存保存</p>
-          <p class="hint">阶段 6：可插拔 Parser 管道（示例 STX/ETX 帧解析）已接入。</p>
+          <p class="hint">阶段 6+：可插拔 Parser 管道、无边框自绘标题栏已接入。</p>
         </div>
       </aside>
 

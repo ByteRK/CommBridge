@@ -30,6 +30,8 @@
   --space-2: 8px;
   --space-3: 12px;
   --space-4: 16px;
+  /* 无边框自绘标题栏高度。 */
+  --titlebar-height: 32px;
 }
 
 :root[data-theme="light"] {

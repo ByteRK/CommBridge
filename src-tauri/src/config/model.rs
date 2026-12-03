@@ -26,6 +26,12 @@ fn default_font_size_px() -> u32 {
     13
 }
 
+/// Custom (frameless) titlebar is the default; users can switch back to the
+/// native system titlebar from the UI.
+fn default_use_system_title_bar() -> bool {
+    false
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UiConfig {
@@ -40,6 +46,9 @@ pub struct UiConfig {
     /// Data-area font size (12-16 px).
     #[serde(default = "default_font_size_px")]
     pub font_size_px: u32,
+    /// When true the OS titlebar is kept; otherwise the app draws its own.
+    #[serde(default = "default_use_system_title_bar")]
+    pub use_system_title_bar: bool,
 }
 
 impl Default for UiConfig {
@@ -51,6 +60,7 @@ impl Default for UiConfig {
             buffer_limit_bytes: DEFAULT_BUFFER_LIMIT_BYTES,
             column_widths_px: default_column_widths_px(),
             font_size_px: default_font_size_px(),
+            use_system_title_bar: default_use_system_title_bar(),
         }
     }
 }

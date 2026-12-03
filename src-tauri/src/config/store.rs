@@ -190,6 +190,7 @@ mod tests {
                 buffer_limit_bytes: 1024 * 1024,
                 column_widths_px: [240, 300],
                 font_size_px: 15,
+                use_system_title_bar: true,
             },
         }
     }
@@ -226,7 +227,26 @@ mod tests {
             sample_config().ui.column_widths_px
         );
         assert_eq!(view.config.ui.font_size_px, sample_config().ui.font_size_px);
+        assert_eq!(
+            view.config.ui.use_system_title_bar,
+            sample_config().ui.use_system_title_bar
+        );
         assert_eq!(view.config.ui.theme, Theme::Light);
+    }
+
+    #[test]
+    fn legacy_config_without_new_ui_fields_uses_defaults() {
+        let directory = test_dir();
+        std::fs::write(
+            directory.path().join("commbridge.config.json"),
+            br#"{"schemaVersion":1,"lastChannel":null,"lastForward":null,"parser":"passThrough","log":{"lastDirectory":null,"isTimestampEnabled":true,"timestampFormat":"%H:%M:%S%.3f"},"ui":{"theme":"dark","format":"ascii","showHexOffset":false,"bufferLimitBytes":4194304,"columnWidthsPx":[264,288],"fontSizePx":13}}"#,
+        )
+        .expect("write legacy config");
+        let store = ConfigStore::new(directory.path());
+        let view = store.view();
+        assert!(view.error.is_none());
+        // Missing field: frameless (custom) titlebar stays the default.
+        assert!(!view.config.ui.use_system_title_bar);
     }
 
     #[test]

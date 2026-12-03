@@ -67,6 +67,7 @@ pub fn run() -> tauri::Result<()> {
                 std::io::Error::new(std::io::ErrorKind::NotFound, "可执行文件没有父目录")
             })?;
             let config = Arc::new(ConfigStore::new(exe_dir));
+            let use_system_title_bar = config.view().config.ui.use_system_title_bar;
             let history = Arc::new(HistoryStore::new(exe_dir));
             let manager = ChannelManager::spawn(app.handle().clone(), history.clone());
             app.manage(AppState {
@@ -85,10 +86,14 @@ pub fn run() -> tauri::Result<()> {
             .title("CommBridge")
             .inner_size(1280.0, 800.0)
             .min_inner_size(900.0, 640.0)
+            .decorations(use_system_title_bar)
             .data_directory(profile)
             .build()?;
             window.set_focus()?;
-            tracing::info!("CommBridge setup: done");
+            tracing::info!(
+                system_title_bar = use_system_title_bar,
+                "CommBridge setup: done"
+            );
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -114,6 +119,11 @@ pub fn run() -> tauri::Result<()> {
             commands::history::clear_history,
             commands::parser::list_parsers,
             commands::parser::set_parser,
+            commands::window::set_system_title_bar,
+            commands::window::window_minimize,
+            commands::window::window_toggle_maximize,
+            commands::window::window_is_maximized,
+            commands::window::window_close,
         ])
         .run(tauri::generate_context!())
 }

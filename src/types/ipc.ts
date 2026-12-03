@@ -188,6 +188,8 @@ export interface UiConfig {
   columnWidthsPx: [number, number];
   /** 数据区字号 12–16。 */
   fontSizePx: number;
+  /** true 使用系统标题栏；false（默认）使用无边框自绘标题栏。 */
+  useSystemTitleBar: boolean;
 }
 
 export interface LogConfig {
