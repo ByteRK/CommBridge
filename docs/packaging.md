@@ -89,6 +89,8 @@ npm run tauri build
 - Windows 额外打包 portable zip，macOS 额外打包 `.app.zip`。
 - 手动触发时不发布 Release，只保留 Actions artifact，便于验证。
 
+**已知限制**：托管的 macOS runner 在部分账号或时段会长时间排队（本次 v1.0.0 的两次运行中，macOS 作业排队超过 30 分钟仍未启动，Windows/Linux 已正常出包）。若某个 Release 缺少 macOS 资产，到 Actions 页面对该 tag 手动 `workflow_dispatch` 重跑即可，不需要改代码。`macos-14`（arm64 镜像）在部分账号下会直接报 `configuration ... is not supported`，因此 arm64 产物改在 `macos-13` 上交叉编译，无需 Apple 硬件。
+
 ## 8. 图标
 
 图标为深色圆角磁贴上的悬索桥：钢白色桥面与桥塔、品牌蓝渐变主缆（`#57D6FF → #4A9EFF → #7C86FF`）。
