@@ -41,7 +41,7 @@ export const SERIAL_BAUD_PRESETS: readonly number[] = [
 ];
 
 /** 数据区字号可选值与范围。 */
-export const FONT_SIZE_OPTIONS: readonly number[] = [12, 13, 14, 15, 16];
+export const FONT_SIZE_OPTIONS: readonly number[] = [12, 13, 14, 15, 16, 18, 20];
 export const FONT_SIZE_MIN_PX = 12;
-export const FONT_SIZE_MAX_PX = 16;
+export const FONT_SIZE_MAX_PX = 20;
 export const DEFAULT_FONT_SIZE_PX = 13;

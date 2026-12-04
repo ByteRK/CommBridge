@@ -370,18 +370,18 @@ onBeforeUnmount(stopListening);
   flex: 1;
   min-width: 0;
   padding: 3px 6px;
-  border: 1px solid var(--color-border);
+  border: 1px solid var(--color-field-border);
   border-right: 0;
   border-radius: var(--radius-sm) 0 0 var(--radius-sm);
-  background: var(--color-bg);
+  background: var(--color-field-bg);
   color: var(--color-text);
   font-family: var(--font-mono);
-  font-size: 13px;
+  font-size: var(--font-size-ui);
   line-height: 1.35;
 }
 
 .combo-input:hover:not(:disabled) {
-  border-color: var(--color-border-strong);
+  border-color: var(--color-text-muted);
 }
 
 .app-combo.is-open .combo-input,
@@ -397,20 +397,20 @@ onBeforeUnmount(stopListening);
   justify-content: center;
   width: 26px;
   padding: 0;
-  border: 1px solid var(--color-border);
+  border: 1px solid var(--color-field-border);
   border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
-  background: var(--color-bg);
+  background: var(--color-field-bg);
   color: var(--color-text-muted);
   cursor: pointer;
 }
 
 .combo-toggle:hover:not(:disabled) {
-  border-color: var(--color-border-strong);
+  border-color: var(--color-text-muted);
   color: var(--color-text);
 }
 
 .combo-toggle:focus-visible {
-  outline: 1px solid var(--color-accent);
+  outline: var(--focus-ring-width) solid var(--color-accent);
   outline-offset: 0;
 }
 

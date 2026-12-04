@@ -11,6 +11,7 @@ use crate::types::DisplayFormat;
 pub enum Theme {
     Dark,
     Light,
+    System,
 }
 
 fn default_buffer_limit_bytes() -> usize {
@@ -47,7 +48,7 @@ pub struct UiConfig {
     /// Left and right column widths in CSS pixels.
     #[serde(default = "default_column_widths_px")]
     pub column_widths_px: [u32; 2],
-    /// Data-area font size (12-16 px).
+    /// Data-area font size (12-20 px).
     #[serde(default = "default_font_size_px")]
     pub font_size_px: u32,
     /// When true the OS titlebar is kept; otherwise the app draws its own.
@@ -62,7 +63,7 @@ pub struct UiConfig {
 impl Default for UiConfig {
     fn default() -> Self {
         Self {
-            theme: Theme::Dark,
+            theme: Theme::System,
             format: DisplayFormat::Ascii,
             show_hex_offset: false,
             buffer_limit_bytes: DEFAULT_BUFFER_LIMIT_BYTES,

@@ -425,7 +425,7 @@ onMounted(() => {
 
 .script-row.active {
   border-color: var(--color-accent);
-  background: rgba(74, 158, 255, 0.1);
+  background: var(--color-accent-soft);
 }
 
 .row-name {

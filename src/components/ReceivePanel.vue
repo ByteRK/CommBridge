@@ -512,7 +512,7 @@ function blockClass(block: DisplayBlock): Record<string, boolean> {
   gap: var(--space-2);
   padding: 2px var(--space-2);
   border-bottom: 1px solid var(--color-border);
-  background: rgba(255, 183, 77, 0.08);
+  background: var(--color-warning-soft);
   color: var(--color-warning);
   font-size: var(--font-size-caption);
 }
@@ -549,7 +549,7 @@ function blockClass(block: DisplayBlock): Record<string, boolean> {
   width: auto;
   min-width: 0;
   padding: 2px var(--space-2) 3px;
-  border-bottom: 1px solid rgba(140, 140, 140, 0.16);
+  border-bottom: 1px solid var(--color-hairline);
   box-shadow: inset 2px 0 0 transparent;
 }
 
@@ -559,7 +559,7 @@ function blockClass(block: DisplayBlock): Record<string, boolean> {
 }
 
 .block.dir-sys {
-  background: rgba(255, 183, 77, 0.05);
+  background: var(--color-warning-faint);
   box-shadow: inset 2px 0 0 var(--color-warning);
 }
 

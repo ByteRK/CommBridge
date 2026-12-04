@@ -204,7 +204,7 @@ onUnmounted(() => {
 }
 
 .titlebar-brand:focus-visible {
-  outline: 1px solid var(--color-accent);
+  outline: var(--focus-ring-width) solid var(--color-accent);
   outline-offset: 2px;
 }
 
@@ -261,12 +261,12 @@ onUnmounted(() => {
 }
 
 .window-btn:focus-visible {
-  outline: 1px solid var(--color-accent);
+  outline: var(--focus-ring-width) solid var(--color-accent);
   outline-offset: -2px;
 }
 
 .window-btn.close:hover {
   background: var(--color-danger);
-  color: #ffffff;
+  color: var(--color-on-danger);
 }
 </style>

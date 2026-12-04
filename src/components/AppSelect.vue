@@ -466,9 +466,9 @@ onBeforeUnmount(() => {
   width: 100%;
   min-width: 0;
   padding: 3px 6px;
-  border: 1px solid var(--color-border);
+  border: 1px solid var(--color-field-border);
   border-radius: var(--radius-sm);
-  background: var(--color-bg);
+  background: var(--color-field-bg);
   color: var(--color-text);
   font: inherit;
   line-height: 1.35;
@@ -477,11 +477,11 @@ onBeforeUnmount(() => {
 }
 
 .select-trigger:hover:not(:disabled) {
-  border-color: var(--color-border-strong);
+  border-color: var(--color-text-muted);
 }
 
 .select-trigger:focus-visible {
-  outline: 1px solid var(--color-accent);
+  outline: var(--focus-ring-width) solid var(--color-accent);
   outline-offset: 0;
   border-color: var(--color-accent);
 }
@@ -537,7 +537,7 @@ onBeforeUnmount(() => {
   box-shadow: var(--shadow-popover);
   color: var(--color-text);
   font-family: var(--font-ui);
-  font-size: 13px;
+  font-size: var(--font-size-ui);
   line-height: 1.35;
   user-select: none;
   -webkit-user-select: none;

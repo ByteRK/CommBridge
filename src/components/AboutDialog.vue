@@ -125,7 +125,7 @@ onUnmounted(() => window.removeEventListener('keydown', handleKeydown, true));
 
 .brand-name {
   color: var(--color-accent);
-  font-size: 18px;
+  font-size: var(--font-size-display);
   letter-spacing: 0.02em;
 }
 

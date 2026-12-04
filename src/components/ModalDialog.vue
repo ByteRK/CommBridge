@@ -303,7 +303,7 @@ onUnmounted(() => {
 
 .modal-head h2 {
   margin: 0;
-  font-size: 13px;
+  font-size: var(--font-size-ui);
   font-weight: 650;
 }
 

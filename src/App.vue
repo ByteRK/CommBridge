@@ -140,7 +140,17 @@ function createEmptyStats(): ChannelStats {
 const transportKind = ref<TransportKind>('serial');
 /** 7 种传输的参数草稿（扁平结构，切换类型不丢已填值）。 */
 const draft = reactive(createDefaultDraft());
-const theme = ref<Theme>('dark');
+/** 外观偏好：system 跟随系统（默认，符合 HIG），dark/light 为用户显式选择。 */
+const theme = ref<Theme>('system');
+/** 系统外观查询对象只创建一次，change 时更新 systemDark，避免每次渲染新建 matchMedia。 */
+const darkMedia = window.matchMedia('(prefers-color-scheme: dark)');
+const systemDark = ref(darkMedia.matches);
+/** 三态切换按钮的文案。 */
+const THEME_LABELS: Record<Theme, string> = {
+  system: '跟随系统',
+  light: '浅色',
+  dark: '深色',
+};
 /** true 使用系统标题栏；false（默认）使用自绘无边框标题栏。 */
 const useSystemTitleBar = ref(false);
 const titleBarBusy = ref(false);
@@ -233,6 +243,17 @@ const isOpen = computed(() => channelState.value === 'open');
 const isOpening = computed(() => channelState.value === 'opening');
 const supportsConnections = computed(() => supportsConnectionList(transportKind.value));
 const transportLabel = computed(() => TRANSPORT_LABELS[transportKind.value]);
+
+/** 实际生效的外观：system 时取系统偏好，否则取用户显式选择；tokens.css 只认 dark/light。 */
+const resolvedTheme = computed<'dark' | 'light'>(() => {
+  if (theme.value === 'system') {
+    return systemDark.value ? 'dark' : 'light';
+  }
+  return theme.value;
+});
+const themeLabel = computed(() => THEME_LABELS[theme.value]);
+/** 按钮可见文案与悬浮提示共用；说明当前外观值。 */
+const themeTip = computed(() => `外观：${themeLabel.value}（点击切换）`);
 
 const formatOptions: SelectOption<DisplayFormat>[] = [
   { value: 'ascii', label: 'ASCII' },
@@ -492,13 +513,23 @@ function schedulePersist(): void {
   }, CONFIG_PERSIST_DEBOUNCE_MS);
 }
 
+/** 把解析后的外观写到 <html data-theme>；tokens.css 通过该属性切换到浅色变量。 */
+function syncThemeAppearance(): void {
+  document.documentElement.dataset.theme = resolvedTheme.value;
+}
+
+/** 旧配置可能缺失外观字段或含非法值，统一回落到跟随系统。 */
+function normalizeTheme(value: unknown): Theme {
+  return value === 'dark' || value === 'light' || value === 'system' ? value : 'system';
+}
+
 function applyTheme(next: Theme): void {
   theme.value = next;
-  document.documentElement.dataset.theme = next;
+  syncThemeAppearance();
 }
 
 function applyConfig(config: AppConfig): void {
-  applyTheme(config.ui.theme);
+  applyTheme(normalizeTheme(config.ui.theme));
   format.value = config.ui.format;
   showHexOffset.value = config.ui.showHexOffset;
   useSystemTitleBar.value = config.ui.useSystemTitleBar;
@@ -708,7 +739,10 @@ function handleKindChange(kind: TransportKind): void {
 }
 
 function toggleTheme(): void {
-  applyTheme(theme.value === 'dark' ? 'light' : 'dark');
+  // 三态循环：跟随系统 → 浅色 → 深色 → 跟随系统。
+  const next: Theme =
+    theme.value === 'system' ? 'light' : theme.value === 'light' ? 'dark' : 'system';
+  applyTheme(next);
   schedulePersist();
 }
 
@@ -987,6 +1021,14 @@ function closeDrawer(): void {
 function handleCompactChange(event: MediaQueryListEvent): void {
   isCompact.value = event.matches;
   drawerOpen.value = false;
+}
+
+/** 系统外观变化：更新系统偏好；只有跟随系统时才重绘，显式 dark/light 不受影响。 */
+function handleSystemThemeChange(event: MediaQueryListEvent): void {
+  systemDark.value = event.matches;
+  if (theme.value === 'system') {
+    syncThemeAppearance();
+  }
 }
 
 /** Esc：关闭抽屉/浮层，并把焦点从输入框移开（不阻塞调试）。 */
@@ -1443,6 +1485,9 @@ async function registerEvents(): Promise<void> {
 }
 
 onMounted(async () => {
+  darkMedia.addEventListener('change', handleSystemThemeChange);
+  // 配置加载完成前先按系统偏好上色，避免默认跟随系统时闪深色。
+  syncThemeAppearance();
   compactMedia = window.matchMedia(`(max-width: ${COMPACT_BREAKPOINT_PX - 1}px)`);
   isCompact.value = compactMedia.matches;
   compactMedia.addEventListener('change', handleCompactChange);
@@ -1492,6 +1537,7 @@ onUnmounted(() => {
     unlisten();
   }
   unlistenFns.length = 0;
+  darkMedia.removeEventListener('change', handleSystemThemeChange);
   compactMedia?.removeEventListener('change', handleCompactChange);
   compactMedia = null;
   window.removeEventListener('keydown', handleGlobalKeydown);
@@ -1516,7 +1562,7 @@ onUnmounted(() => {
   <div class="app-shell" :class="{ 'is-resizing': draggingSide !== null }">
     <TitleBar
       v-if="!useSystemTitleBar"
-      :theme="theme"
+      :theme="resolvedTheme"
       @window-error="handleWindowError"
       @about="aboutVisible = true"
     />
@@ -1567,8 +1613,13 @@ onUnmounted(() => {
           @update:model-value="handleFontSizeChange"
         />
       </label>
-      <button class="ghost small" @click="toggleTheme">
-        {{ theme === 'dark' ? '☾ 深色' : '☀ 浅色' }}
+      <button
+        class="ghost small"
+        :aria-label="themeTip"
+        v-tip="themeTip"
+        @click="toggleTheme"
+      >
+        {{ themeLabel }}
       </button>
       <label class="toolbar-check" v-tip="'关闭时使用自绘无边框标题栏'">
         <input
@@ -1844,7 +1895,8 @@ onUnmounted(() => {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--space-2);
+  /* 行距 8px、列距 12px：贴近 HIG 的控件间距建议。 */
+  gap: var(--space-2) var(--space-3);
   padding: 5px var(--space-3);
   border-bottom: 1px solid var(--color-border);
   background: var(--color-panel);
@@ -1866,21 +1918,21 @@ onUnmounted(() => {
 }
 
 .brand:focus-visible {
-  outline: 1px solid var(--color-accent);
+  outline: var(--focus-ring-width) solid var(--color-accent);
   outline-offset: 2px;
 }
 
 /* 打开/关闭复用同一按钮；已打开时用高亮危险色提示“关闭”动作。 */
 button.close-highlight {
   border-color: var(--color-danger);
-  background: rgba(229, 115, 115, 0.14);
+  background: var(--color-danger-soft);
   color: var(--color-danger);
   font-weight: 600;
 }
 
 button.close-highlight:hover:not(:disabled) {
   background: var(--color-danger);
-  color: #ffffff;
+  color: var(--color-on-danger);
 }
 
 .brand-name {
@@ -1959,7 +2011,7 @@ button.close-highlight:hover:not(:disabled) {
 }
 
 .state-icon {
-  font-size: 9px;
+  font-size: var(--font-size-glyph);
   line-height: 1;
 }
 
@@ -2018,7 +2070,7 @@ button.close-highlight:hover:not(:disabled) {
 }
 
 .column-resizer:focus-visible {
-  outline: 1px solid var(--color-accent);
+  outline: var(--focus-ring-width) solid var(--color-accent);
   outline-offset: -1px;
 }
 
@@ -2070,7 +2122,7 @@ button.close-highlight:hover:not(:disabled) {
   z-index: 40;
   width: min(360px, 88vw);
   border-left: 1px solid var(--color-border);
-  box-shadow: -8px 0 24px rgba(0, 0, 0, 0.35);
+  box-shadow: var(--shadow-drawer);
 }
 
 

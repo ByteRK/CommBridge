@@ -157,7 +157,7 @@ function handleAutoAllowRxChange(enabled: boolean): void {
 }
 
 .state-icon {
-  font-size: 9px;
+  font-size: var(--font-size-glyph);
   line-height: 1;
 }
 

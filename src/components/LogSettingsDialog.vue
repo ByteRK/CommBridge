@@ -140,7 +140,7 @@ function handleFormatInput(event: Event): void {
 }
 
 .status-icon {
-  font-size: 9px;
+  font-size: var(--font-size-glyph);
 }
 
 .state-hint {

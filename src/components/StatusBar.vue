@@ -199,7 +199,7 @@ b {
 }
 
 .state-icon {
-  font-size: 9px;
+  font-size: var(--font-size-glyph);
   line-height: 1;
 }
 
@@ -225,6 +225,8 @@ b {
   display: inline-flex;
   align-items: center;
   gap: 4px;
+  /* 状态栏按钮是行内文字控件，不参与全局按钮最小高度（否则状态栏会被撑高）。 */
+  min-height: 0;
   padding: 0;
   border: 0;
   background: transparent;
@@ -236,10 +238,12 @@ b {
 
 .status-button:hover {
   color: var(--color-text);
+  /* 覆盖全局 button:hover 的底色，保持状态栏的通栏观感。 */
+  background: transparent;
 }
 
 .status-button:focus-visible {
-  outline: 1px solid var(--color-accent);
+  outline: var(--focus-ring-width) solid var(--color-accent);
   outline-offset: 1px;
 }
 
