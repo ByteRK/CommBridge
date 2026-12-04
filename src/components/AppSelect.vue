@@ -385,16 +385,7 @@ onBeforeUnmount(() => {
       @keydown="handleTriggerKeydown"
     >
       <span class="select-value">{{ displayLabel }}</span>
-      <svg class="select-chevron" viewBox="0 0 10 6" width="9" height="6" aria-hidden="true">
-        <path
-          d="M1 1l4 4 4-4"
-          fill="none"
-          stroke="currentColor"
-          stroke-width="1.4"
-          stroke-linecap="round"
-          stroke-linejoin="round"
-        />
-      </svg>
+      <span class="icon icon-chevron-down select-chevron" aria-hidden="true" />
     </button>
 
     <Teleport to="body">
@@ -428,23 +419,11 @@ onBeforeUnmount(() => {
           @click="selectOption(option)"
         >
           <span class="option-label">{{ option.label }}</span>
-          <svg
+          <span
             v-if="isSelected(option)"
-            class="option-check"
-            viewBox="0 0 12 12"
-            width="12"
-            height="12"
+            class="icon icon-check option-check"
             aria-hidden="true"
-          >
-            <path
-              d="M2 6.2 4.8 9 10 3.2"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="1.6"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-            />
-          </svg>
+          />
         </div>
       </div>
     </Teleport>
@@ -466,9 +445,9 @@ onBeforeUnmount(() => {
   width: 100%;
   min-width: 0;
   padding: 3px 6px;
-  border: 1px solid var(--color-border);
+  border: 1px solid var(--color-field-border);
   border-radius: var(--radius-sm);
-  background: var(--color-bg);
+  background: var(--color-field-bg);
   color: var(--color-text);
   font: inherit;
   line-height: 1.35;
@@ -477,11 +456,11 @@ onBeforeUnmount(() => {
 }
 
 .select-trigger:hover:not(:disabled) {
-  border-color: var(--color-border-strong);
+  border-color: var(--color-text-muted);
 }
 
 .select-trigger:focus-visible {
-  outline: 1px solid var(--color-accent);
+  outline: var(--focus-ring-width) solid var(--color-accent);
   outline-offset: 0;
   border-color: var(--color-accent);
 }
@@ -506,6 +485,7 @@ onBeforeUnmount(() => {
 .select-chevron {
   flex: none;
   color: var(--color-text-muted);
+  font-size: 10px;
   transition: transform 0.12s ease;
 }
 
@@ -537,7 +517,7 @@ onBeforeUnmount(() => {
   box-shadow: var(--shadow-popover);
   color: var(--color-text);
   font-family: var(--font-ui);
-  font-size: 13px;
+  font-size: var(--font-size-ui);
   line-height: 1.35;
   user-select: none;
   -webkit-user-select: none;
@@ -589,6 +569,7 @@ onBeforeUnmount(() => {
 .option-check {
   flex: none;
   color: var(--color-accent);
+  font-size: 12px;
 }
 
 .select-empty {

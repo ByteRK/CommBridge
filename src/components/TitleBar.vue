@@ -106,66 +106,29 @@ onUnmounted(() => {
         type="button"
         class="window-btn"
         aria-label="最小化窗口"
-        v-tip="'最小化'"
         @click="handleMinimize"
       >
-        <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true">
-          <path d="M3 8.5h10" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" />
-        </svg>
+        <span class="icon icon-window-minimize" aria-hidden="true" />
       </button>
       <button
         type="button"
         class="window-btn"
         :aria-label="isMaximized ? '还原窗口' : '最大化窗口'"
-        v-tip="isMaximized ? '还原' : '最大化'"
         @click="handleToggleMaximize"
       >
-        <svg v-if="!isMaximized" viewBox="0 0 16 16" width="12" height="12" aria-hidden="true">
-          <rect
-            x="3.5"
-            y="3.5"
-            width="9"
-            height="9"
-            rx="1"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="1.2"
-          />
-        </svg>
-        <svg v-else viewBox="0 0 16 16" width="12" height="12" aria-hidden="true">
-          <rect
-            x="3.5"
-            y="5.5"
-            width="7"
-            height="7"
-            rx="1"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="1.2"
-          />
-          <path
-            d="M5.5 5.5V4.5a1 1 0 0 1 1-1h5a1 1 0 0 1 1 1v5a1 1 0 0 1-1 1h-1"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="1.2"
-          />
-        </svg>
+        <span
+          class="icon"
+          :class="isMaximized ? 'icon-window-restore' : 'icon-window-maximize'"
+          aria-hidden="true"
+        />
       </button>
       <button
         type="button"
         class="window-btn close"
         aria-label="关闭窗口"
-        v-tip="'关闭'"
         @click="handleClose"
       >
-        <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true">
-          <path
-            d="M4.5 4.5l7 7M11.5 4.5l-7 7"
-            stroke="currentColor"
-            stroke-width="1.2"
-            stroke-linecap="round"
-          />
-        </svg>
+        <span class="icon icon-xmark" aria-hidden="true" />
       </button>
     </div>
   </header>
@@ -189,7 +152,9 @@ onUnmounted(() => {
   align-items: center;
   gap: 6px;
   min-width: 0;
-  padding: 0;
+  /* 悬停高亮需要内边距；负外边距让文字仍与标题栏左内边距对齐。 */
+  padding: 3px 8px;
+  margin-left: -8px;
   border: 0;
   border-radius: var(--radius-sm);
   background: transparent;
@@ -198,13 +163,12 @@ onUnmounted(() => {
   cursor: pointer;
 }
 
-.titlebar-brand:hover .brand-name {
-  text-decoration: underline;
-  text-underline-offset: 2px;
+.titlebar-brand:hover {
+  background: var(--color-hover);
 }
 
 .titlebar-brand:focus-visible {
-  outline: 1px solid var(--color-accent);
+  outline: var(--focus-ring-width) solid var(--color-accent);
   outline-offset: 2px;
 }
 
@@ -255,18 +219,22 @@ onUnmounted(() => {
   color: var(--color-text-muted);
 }
 
+.window-btn .icon {
+  font-size: 12px;
+}
+
 .window-btn:hover {
   background: var(--color-panel-alt);
   color: var(--color-text);
 }
 
 .window-btn:focus-visible {
-  outline: 1px solid var(--color-accent);
+  outline: var(--focus-ring-width) solid var(--color-accent);
   outline-offset: -2px;
 }
 
 .window-btn.close:hover {
   background: var(--color-danger);
-  color: #ffffff;
+  color: var(--color-on-danger);
 }
 </style>

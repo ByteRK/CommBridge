@@ -156,6 +156,7 @@ mod tests {
             direction: Direction::Tx,
             role: ChannelRole::Primary,
             connection_id: 3,
+            peer: Some("127.0.0.1:14387".to_string()),
             format: DisplayFormat::Hex,
             text: "41 42".to_string(),
         };
@@ -172,7 +173,7 @@ mod tests {
             .expect("open log")
             .read_to_string(&mut text)
             .expect("read log");
-        assert!(text.contains("[TX] [PRIMARY] [conn:3] [HEX] 41 42"));
+        assert!(text.contains("[TX] [PRIMARY] [conn:3 127.0.0.1:14387] [HEX] 41 42"));
         let _ = std::fs::remove_dir_all(&base);
     }
 }

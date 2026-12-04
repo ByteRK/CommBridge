@@ -83,7 +83,7 @@ function handleAutoAllowRxChange(enabled: boolean): void {
       </p>
     </div>
 
-    <p v-if="visibleError" class="error" v-tip="error">{{ error }}</p>
+    <p v-if="visibleError" class="error">{{ error }}</p>
     <p v-else-if="state === 'opening'" class="hint">启动中…</p>
     <p v-else-if="!active" class="hint">打开通道后生效</p>
 
@@ -157,7 +157,7 @@ function handleAutoAllowRxChange(enabled: boolean): void {
 }
 
 .state-icon {
-  font-size: 9px;
+  font-size: var(--font-size-glyph);
   line-height: 1;
 }
 

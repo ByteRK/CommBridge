@@ -245,7 +245,10 @@ async function copyLink(url: string): Promise<void> {
               <span class="link-label">{{ link.label }}</span>
               <span class="link-url">{{ link.url }}</span>
             </div>
-            <button type="button" class="ghost small" @click="copyLink(link.url)">复制</button>
+            <button type="button" class="ghost small has-icon" @click="copyLink(link.url)">
+              <span class="icon icon-copy" aria-hidden="true" />
+              复制
+            </button>
           </div>
         </div>
         <p

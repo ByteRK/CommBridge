@@ -24,7 +24,6 @@ const emit = defineEmits<{
 
 const displayDirectory = computed(() => props.state.directory ?? props.directory);
 const visibleError = computed(() => props.error || props.state.error || '');
-const statusLabel = computed(() => (props.state.isActive ? '记录中' : visibleError.value ? '错误' : '关闭'));
 
 function handleTimestampToggle(event: Event): void {
   emit('timestamp-toggle', (event.target as HTMLInputElement).checked);
@@ -36,16 +35,8 @@ function handleFormatInput(event: Event): void {
 </script>
 
 <template>
-  <ModalDialog title="日志设置" subtitle="保存目录与时间戳" :width="520" @close="emit('close')">
+  <ModalDialog title="日志设置" :width="520" @close="emit('close')">
     <div class="log-settings">
-      <div class="status-row">
-        <span class="status" :data-state="state.isActive ? 'open' : visibleError ? 'error' : 'closed'">
-          <span class="status-icon">{{ state.isActive ? '●' : visibleError ? '▲' : '○' }}</span>
-          {{ statusLabel }}
-        </span>
-
-      </div>
-
       <label class="field">
         <span class="label">保存文件夹</span>
         <span class="dir-row">
@@ -56,7 +47,8 @@ function handleFormatInput(event: Event): void {
             readonly
             :placeholder="state.isActive ? '未开启' : '尚未选择目录'"
           />
-          <button type="button" class="ghost small" :disabled="busy" @click="emit('pick-directory')">
+          <button type="button" class="ghost small has-icon" :disabled="busy" @click="emit('pick-directory')">
+            <span class="icon icon-folder-open" aria-hidden="true" />
             选择目录…
           </button>
         </span>
@@ -84,7 +76,7 @@ function handleFormatInput(event: Event): void {
         />
       </label>
 
-      <p v-if="visibleError" class="error" v-tip="visibleError">{{ visibleError }}</p>
+      <p v-if="visibleError" class="error">{{ visibleError }}</p>
       <p v-else-if="!persistenceEnabled" class="hint">配置目录不可写，日志选项仅本次有效。</p>
     </div>
 
@@ -94,13 +86,15 @@ function handleFormatInput(event: Event): void {
       <button
         v-if="state.isActive"
         type="button"
-        class="danger"
+        class="danger has-icon"
         :disabled="busy"
         @click="emit('toggle')"
       >
+        <span class="icon icon-stop" aria-hidden="true" />
         停止记录
       </button>
-      <button v-else type="button" class="primary" :disabled="busy" @click="emit('toggle')">
+      <button v-else type="button" class="primary has-icon" :disabled="busy" @click="emit('toggle')">
+        <span class="icon icon-record" aria-hidden="true" />
         开始记录
       </button>
     </template>
@@ -111,40 +105,6 @@ function handleFormatInput(event: Event): void {
 .log-settings {
   display: grid;
   gap: var(--space-2);
-}
-
-.status-row {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-}
-
-.status {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  font-size: var(--font-size-caption);
-  font-weight: 600;
-}
-
-.status[data-state="open"] {
-  color: var(--color-success);
-}
-
-.status[data-state="error"] {
-  color: var(--color-danger);
-}
-
-.status[data-state="closed"] {
-  color: var(--color-text-muted);
-}
-
-.status-icon {
-  font-size: 9px;
-}
-
-.state-hint {
-  font-size: var(--font-size-small);
 }
 
 .dir-row {

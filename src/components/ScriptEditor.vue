@@ -363,7 +363,7 @@ onBeforeUnmount(() => {
 
 .status-dot {
   flex: none;
-  font-size: 8px;
+  font-size: var(--font-size-glyph);
   line-height: 1.5;
 }
 </style>

@@ -301,16 +301,7 @@ onBeforeUnmount(stopListening);
       @mousedown.prevent
       @click="toggleMenu"
     >
-      <svg viewBox="0 0 10 6" width="9" height="6" aria-hidden="true">
-        <path
-          d="M1 1l4 4 4-4"
-          fill="none"
-          stroke="currentColor"
-          stroke-width="1.4"
-          stroke-linecap="round"
-          stroke-linejoin="round"
-        />
-      </svg>
+      <span class="icon icon-chevron-down" aria-hidden="true" />
     </button>
 
     <Teleport to="body">
@@ -336,22 +327,11 @@ onBeforeUnmount(stopListening);
           @click="choose(option)"
         >
           <span>{{ option.label }}</span>
-          <svg
+          <span
             v-if="option.value === modelValue"
-            viewBox="0 0 12 12"
-            width="12"
-            height="12"
+            class="icon icon-check"
             aria-hidden="true"
-          >
-            <path
-              d="M2 6.2 4.8 9 10 3.2"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="1.6"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-            />
-          </svg>
+          />
         </div>
       </div>
     </Teleport>
@@ -370,18 +350,18 @@ onBeforeUnmount(stopListening);
   flex: 1;
   min-width: 0;
   padding: 3px 6px;
-  border: 1px solid var(--color-border);
+  border: 1px solid var(--color-field-border);
   border-right: 0;
   border-radius: var(--radius-sm) 0 0 var(--radius-sm);
-  background: var(--color-bg);
+  background: var(--color-field-bg);
   color: var(--color-text);
   font-family: var(--font-mono);
-  font-size: 13px;
+  font-size: var(--font-size-ui);
   line-height: 1.35;
 }
 
 .combo-input:hover:not(:disabled) {
-  border-color: var(--color-border-strong);
+  border-color: var(--color-text-muted);
 }
 
 .app-combo.is-open .combo-input,
@@ -397,20 +377,20 @@ onBeforeUnmount(stopListening);
   justify-content: center;
   width: 26px;
   padding: 0;
-  border: 1px solid var(--color-border);
+  border: 1px solid var(--color-field-border);
   border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
-  background: var(--color-bg);
+  background: var(--color-field-bg);
   color: var(--color-text-muted);
   cursor: pointer;
 }
 
 .combo-toggle:hover:not(:disabled) {
-  border-color: var(--color-border-strong);
+  border-color: var(--color-text-muted);
   color: var(--color-text);
 }
 
 .combo-toggle:focus-visible {
-  outline: 1px solid var(--color-accent);
+  outline: var(--focus-ring-width) solid var(--color-accent);
   outline-offset: 0;
 }
 
@@ -468,6 +448,14 @@ onBeforeUnmount(stopListening);
 
 .combo-option.is-selected {
   color: var(--color-accent);
+}
+
+.combo-toggle .icon {
+  font-size: 10px;
+}
+
+.combo-option .icon {
+  font-size: 12px;
 }
 
 @keyframes combo-menu-in {

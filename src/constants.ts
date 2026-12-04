@@ -1,7 +1,7 @@
 // 前端常量：高频刷新间隔、配置持久化防抖、布局与字号等。
 
 /** UI 版本号（与 package.json / Cargo.toml / tauri.conf.json 保持一致）。 */
-export const APP_VERSION = '1.1.0';
+export const APP_VERSION = '1.2.0';
 
 /** 接收缓冲批量刷新间隔；高频数据不进入 Vue 深层响应式。 */
 export const FLUSH_INTERVAL_MS = 30;
@@ -41,7 +41,7 @@ export const SERIAL_BAUD_PRESETS: readonly number[] = [
 ];
 
 /** 数据区字号可选值与范围。 */
-export const FONT_SIZE_OPTIONS: readonly number[] = [12, 13, 14, 15, 16];
+export const FONT_SIZE_OPTIONS: readonly number[] = [12, 13, 14, 15, 16, 18, 20];
 export const FONT_SIZE_MIN_PX = 12;
-export const FONT_SIZE_MAX_PX = 16;
+export const FONT_SIZE_MAX_PX = 20;
 export const DEFAULT_FONT_SIZE_PX = 13;

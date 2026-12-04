@@ -5,16 +5,34 @@
   --color-panel-alt: #232528;
   --color-border: #3c3f41;
   --color-border-strong: #4b4f52;
+  /* 1px 发丝线与输入字段沿用的表面 / 边界，组件统一取用。 */
+  --color-hairline: rgba(140, 140, 140, 0.16);
+  --color-field-bg: var(--color-bg);
+  /* 深色字段边界对字段底色 3.33:1（HIG 控制边界 3:1）。 */
+  --color-field-border: #707070;
   --color-text: #dcdcdc;
   --color-text-muted: #9a9a9a;
   --color-accent: #4a9eff;
   --color-accent-weak: #7fb2e2;
+  /* 强调色悬停 / 按下三态，以及主按钮上的文字色（深色底 6.0:1）。 */
+  --color-accent-hover: #5aa9ff;
+  --color-accent-active: #3b8de8;
+  --color-on-accent: #102030;
   /* 自绘下拉 / 悬浮层的强调底色与阴影。 */
   --color-accent-soft: rgba(74, 158, 255, 0.18);
   --shadow-popover: 0 10px 28px rgba(0, 0, 0, 0.45), 0 2px 6px rgba(0, 0, 0, 0.3);
+  /* 侧边抽屉投影与通用悬停底色（深色主题为白色叠加）。 */
+  --shadow-drawer: -8px 0 24px rgba(0, 0, 0, 0.35);
+  --color-hover: rgba(255, 255, 255, 0.06);
   --color-success: #4caf50;
   --color-warning: #ffb74d;
   --color-danger: #e57373;
+  /* 状态色的弱化底色，用于悬停与提示块；危险按钮文字色单独给令牌。 */
+  --color-success-soft: rgba(76, 175, 80, 0.12);
+  --color-warning-soft: rgba(255, 183, 77, 0.1);
+  --color-warning-faint: rgba(255, 183, 77, 0.05);
+  --color-danger-soft: rgba(229, 115, 115, 0.14);
+  --color-on-danger: #ffffff;
   --color-hex: #ce9178;
   --color-timestamp: #6a9955;
   /* Rhai 脚本编辑器语法高亮（深色）。 */
@@ -46,9 +64,18 @@
   /* 10px 徽章字与 12px 说明字此前散落在各组件里，统一为语义变量。 */
   --font-size-2xs: 10px;
   --font-size-caption: 12px;
+  /* 平台字号下限 10pt（10px）：8px / 9px 字形统一取该值；18px 用于强调数字。 */
+  --font-size-glyph: 10px;
+  --font-size-display: 18px;
   --radius-sm: 4px;
   /* 标签、浮层选项用更小的圆角。 */
   --radius-xs: 3px;
+  /* 控件高度与键盘焦点环宽度：按钮 / 小按钮 / 焦点环共用。 */
+  --control-height: 26px;
+  --control-height-small: 22px;
+  --focus-ring-width: 2px;
+  /* 自绘复选框的勾形图案；浅色主题换白色勾（见下方主题块）。 */
+  --checkbox-check-image: url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M2 6.2 4.8 9 10 3.2' fill='none' stroke='%23102030' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
   --space-1: 4px;
   --space-2: 8px;
   --space-3: 12px;
@@ -71,11 +98,21 @@
   --color-panel-alt: #fafafa;
   --color-border: #d0d0d0;
   --color-border-strong: #b4b4b4;
+  /* 发丝线与字段边界：字段边界在 #f5f5f5 上 3.08:1，输入框清晰可辨。 */
+  --color-hairline: rgba(0, 0, 0, 0.08);
+  --color-field-bg: var(--color-bg);
+  --color-field-border: #8c8c8c;
   --color-text: #333333;
   --color-text-muted: #666666;
   --color-success: #2f7d32;
-  --color-warning: #a85f00;
+  --color-warning: #8a4f00;
   --color-danger: #c62828;
+  /* 状态色弱化底色与危险按钮文字色（浅色下用更低的叠加强度）。 */
+  --color-success-soft: rgba(47, 125, 50, 0.1);
+  --color-warning-soft: rgba(168, 95, 0, 0.1);
+  --color-warning-faint: rgba(168, 95, 0, 0.05);
+  --color-danger-soft: rgba(198, 40, 40, 0.1);
+  --color-on-danger: #ffffff;
   --color-hex: #a4522d;
   --color-timestamp: #3f7a3f;
   /* Rhai 脚本编辑器语法高亮（浅色）。 */
@@ -91,9 +128,19 @@
   --color-syntax-builtin: #267f99;
   --color-syntax-type: #267f99;
   --color-syntax-invalid: #cd3131;
+  /* 浅色强调色在白底为 5.17:1（HIG 要求 4.5:1）；主按钮文字改用白色。 */
+  --color-accent: #2f6fb5;
+  --color-accent-hover: #255f9e;
+  --color-accent-active: #1e4f85;
+  --color-on-accent: #ffffff;
   --color-accent-weak: #2f6fb5;
   --color-accent-soft: rgba(47, 111, 181, 0.14);
+  /* 浅色复选框勾形图案：强调色底上用白勾。 */
+  --checkbox-check-image: url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M2 6.2 4.8 9 10 3.2' fill='none' stroke='%23ffffff' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
   --shadow-popover: 0 10px 28px rgba(0, 0, 0, 0.18), 0 2px 6px rgba(0, 0, 0, 0.1);
+  /* 抽屉投影与悬停底色在浅色主题下更轻。 */
+  --shadow-drawer: -8px 0 24px rgba(0, 0, 0, 0.16);
+  --color-hover: rgba(0, 0, 0, 0.05);
   --color-tx: #2f6fb5;
   --color-tx-row: rgba(47, 111, 181, 0.07);
   --color-mask: rgba(0, 0, 0, 0.32);
@@ -166,8 +213,16 @@ button {
   padding: 4px 6px;
 }
 
+/* 输入控件改用字段表面与字段边界，浅色主题下边界也清晰可辨。 */
+input,
+select,
+textarea {
+  background: var(--color-field-bg);
+  border-color: var(--color-field-border);
+}
+
 select {
-  padding: 3px 4px;
+  padding: 4px 6px;
 }
 
 input[type="number"] {
@@ -181,9 +236,9 @@ input[type="checkbox"] {
   height: 14px;
   margin: 0;
   padding: 0;
-  border: 1px solid var(--color-border-strong);
+  border: 1px solid var(--color-field-border);
   border-radius: var(--radius-xs);
-  background-color: var(--color-bg);
+  background-color: var(--color-field-bg);
   background-repeat: no-repeat;
   background-position: center;
   background-size: 10px 10px;
@@ -202,7 +257,7 @@ input[type="checkbox"]:hover:not(:disabled) {
 input[type="checkbox"]:checked {
   border-color: var(--color-accent);
   background-color: var(--color-accent);
-  background-image: url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M2 6.2 4.8 9 10 3.2' fill='none' stroke='%23102030' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  background-image: var(--checkbox-check-image);
 }
 
 input[type="checkbox"]:disabled {
@@ -214,14 +269,15 @@ input:focus,
 select:focus,
 textarea:focus,
 button:focus-visible {
-  outline: 1px solid var(--color-accent);
-  outline-offset: 0;
+  outline: var(--focus-ring-width) solid var(--color-accent);
+  outline-offset: 1px;
   border-color: var(--color-accent);
 }
 
 button {
   cursor: pointer;
   white-space: nowrap;
+  min-height: var(--control-height);
 }
 
 button:disabled {
@@ -232,7 +288,7 @@ button:disabled {
 button.primary {
   background: var(--color-accent);
   border-color: var(--color-accent);
-  color: #102030;
+  color: var(--color-on-accent);
   font-weight: 600;
 }
 
@@ -247,12 +303,49 @@ button.danger {
 }
 
 button.small {
-  padding: 2px 6px;
+  min-height: var(--control-height-small);
+  padding: 2px 8px;
   font-size: var(--font-size-small);
+}
+
+/* 按钮三态：HIG 要求自定义按钮具备悬停、按下与键盘焦点反馈。 */
+button:hover:not(:disabled) {
+  background-color: var(--color-hover);
+  border-color: var(--color-border-strong);
+}
+
+button:active:not(:disabled) {
+  transform: translateY(1px);
+}
+
+button.primary:hover:not(:disabled) {
+  background-color: var(--color-accent-hover);
+  border-color: var(--color-accent-hover);
+}
+
+button.primary:active:not(:disabled) {
+  background-color: var(--color-accent-active);
+  border-color: var(--color-accent-active);
+}
+
+button.ghost:hover:not(:disabled) {
+  background: var(--color-hover);
+}
+
+button.danger:hover:not(:disabled) {
+  background: var(--color-danger-soft);
+  border-color: var(--color-danger);
 }
 
 button.active,
 button.ghost.active {
+  border-color: var(--color-accent);
+  color: var(--color-accent);
+}
+
+/* 已激活按钮悬停时保持强调色边框，避免被上面的通用悬停态覆盖。 */
+button.active:hover:not(:disabled),
+button.ghost.active:hover:not(:disabled) {
   border-color: var(--color-accent);
   color: var(--color-accent);
 }
@@ -372,5 +465,24 @@ button.ghost.active {
 @media (prefers-reduced-motion: reduce) {
   .app-tooltip {
     transition: none;
+  }
+}
+
+/* 系统开启「提高对比度」时：加深边框、提亮次要文字，字段边界保持 3:1 以上、次要文本达到 7:1。 */
+@media (prefers-contrast: more) {
+  :root {
+    --color-text-muted: #b8b8b8;
+    --color-border: #5c6164;
+    --color-border-strong: #7d8285;
+    --color-field-border: #7d8285;
+    --color-hover: rgba(255, 255, 255, 0.12);
+  }
+
+  :root[data-theme="light"] {
+    --color-text-muted: #4a4a4a;
+    --color-border: #8c8c8c;
+    --color-border-strong: #6b6b6b;
+    --color-field-border: #5c5c5c;
+    --color-hover: rgba(0, 0, 0, 0.09);
   }
 }

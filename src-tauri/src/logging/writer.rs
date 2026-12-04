@@ -36,6 +36,8 @@ pub struct LogRecord {
     pub direction: Direction,
     pub role: ChannelRole,
     pub connection_id: u32,
+    /// 一对多模式下的对端标识（如 `127.0.0.1:14387`）；单连接模式为空。
+    pub peer: Option<String>,
     pub format: DisplayFormat,
     pub text: String,
 }
@@ -90,11 +92,18 @@ pub fn render_line(record: &LogRecord, options: &LogOptions, now: &DateTime<Loca
         output.push_str(&now.format(&options.timestamp_format).to_string());
         output.push_str("] ");
     }
+    // 一对多模式附上对端标识，日志里才能区分是哪个客户端；单连接模式保持原样。
+    let conn_field = match record.peer.as_deref().map(str::trim) {
+        Some(peer) if !peer.is_empty() => {
+            format!("[conn:{} {}]", record.connection_id, peer)
+        }
+        _ => format!("[conn:{}]", record.connection_id),
+    };
     output.push_str(&format!(
-        "[{}] [{}] [conn:{}] [{}] ",
+        "[{}] [{}] {} [{}] ",
         direction_label(record.direction),
         role_label(record.role),
-        record.connection_id,
+        conn_field,
         format_label(record.format)
     ));
     let mut lines = record.text.split('\n').peekable();
@@ -202,6 +211,7 @@ mod tests {
             direction: Direction::Rx,
             role: ChannelRole::Primary,
             connection_id: 0,
+            peer: None,
             format: DisplayFormat::Ascii,
             text: text.to_string(),
         }

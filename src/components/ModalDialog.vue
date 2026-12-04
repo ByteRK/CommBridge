@@ -44,18 +44,12 @@ const manualSize = reactive<{ width: number | null; height: number | null }>({
   width: null,
   height: null,
 });
-/** 居中布局下的位移补偿：拖右下角时让左上角保持不动。 */
-const resizeShift = reactive({ x: 0, y: 0 });
 let dragStart:
   | {
       pointerX: number;
       pointerY: number;
-      left: number;
-      top: number;
       width: number;
       height: number;
-      shiftX: number;
-      shiftY: number;
     }
   | null = null;
 
@@ -75,19 +69,11 @@ const modalStyle = computed<Record<string, string>>(() => {
   if (height !== null && height > 0) {
     style.height = `min(${height}px, calc(100vh - 48px))`;
   }
-  if (resizeShift.x !== 0 || resizeShift.y !== 0) {
-    style.transform = `translate(${resizeShift.x}px, ${resizeShift.y}px)`;
-  }
   return style;
 });
 
 function clamp(value: number, min: number, max: number): number {
   return Math.min(Math.max(value, min), Math.max(min, max));
-}
-
-function resetShift(): void {
-  resizeShift.x = 0;
-  resizeShift.y = 0;
 }
 
 function startResize(event: PointerEvent): void {
@@ -101,12 +87,8 @@ function startResize(event: PointerEvent): void {
   dragStart = {
     pointerX: event.clientX,
     pointerY: event.clientY,
-    left: rect.left,
-    top: rect.top,
     width: rect.width,
     height: rect.height,
-    shiftX: resizeShift.x,
-    shiftY: resizeShift.y,
   };
   resizing.value = true;
   window.addEventListener('pointermove', handleResizeMove);
@@ -118,29 +100,22 @@ function handleResizeMove(event: PointerEvent): void {
   if (!dragStart) {
     return;
   }
-  // 左上角保持不动，因此最大尺寸受当前左上角位置约束，避免右侧/底部拖出视口。
-  const maxWidth = Math.max(
-    props.minWidth,
-    window.innerWidth - dragStart.left - RESIZE_EDGE_MARGIN,
-  );
-  const maxHeight = Math.max(
-    props.minHeight,
-    window.innerHeight - dragStart.top - RESIZE_EDGE_MARGIN,
-  );
+  // 弹窗始终居中：宽度增加 Δ 时左右各扩 Δ/2，因此光标位移 dx 要换算成 2dx 的宽度增量，
+  // 底边才会跟着光标走。最大尺寸按居中布局下两侧各留 RESIZE_EDGE_MARGIN 计算。
+  const maxWidth = Math.max(props.minWidth, window.innerWidth - RESIZE_EDGE_MARGIN * 2);
+  const maxHeight = Math.max(props.minHeight, window.innerHeight - RESIZE_EDGE_MARGIN * 2);
   const width = clamp(
-    dragStart.width + (event.clientX - dragStart.pointerX),
+    dragStart.width + (event.clientX - dragStart.pointerX) * 2,
     props.minWidth,
     maxWidth,
   );
   const height = clamp(
-    dragStart.height + (event.clientY - dragStart.pointerY),
+    dragStart.height + (event.clientY - dragStart.pointerY) * 2,
     props.minHeight,
     maxHeight,
   );
   manualSize.width = Math.round(width);
   manualSize.height = Math.round(height);
-  resizeShift.x = dragStart.shiftX + (width - dragStart.width) / 2;
-  resizeShift.y = dragStart.shiftY + (height - dragStart.height) / 2;
 }
 
 function stopResize(): void {
@@ -155,13 +130,11 @@ function stopResize(): void {
 }
 
 function toggleMaximize(): void {
-  resetShift();
   maximized.value = !maximized.value;
 }
 
 function handleWindowResize(): void {
   // 窗口尺寸变化后重新居中，并把手动尺寸收敛到可视区。
-  resetShift();
   if (manualSize.width !== null) {
     manualSize.width = Math.min(
       manualSize.width,
@@ -219,15 +192,15 @@ onUnmounted(() => {
           <button
             v-if="resizable"
             type="button"
-            class="ghost small maximize"
+            class="ghost small maximize has-icon"
             :aria-label="maximized ? '还原弹窗' : '放大弹窗'"
-            v-tip="maximized ? '还原到之前的尺寸' : '放大到接近全屏'"
             @click="toggleMaximize"
           >
+            <span class="icon" :class="maximized ? 'icon-compress' : 'icon-expand'" aria-hidden="true" />
             {{ maximized ? '还原' : '放大' }}
           </button>
           <button type="button" class="ghost small close" aria-label="关闭弹窗" @click="emit('close')">
-            ✕
+            <span class="icon icon-xmark" aria-hidden="true" />
           </button>
         </header>
 
@@ -303,7 +276,7 @@ onUnmounted(() => {
 
 .modal-head h2 {
   margin: 0;
-  font-size: 13px;
+  font-size: var(--font-size-ui);
   font-weight: 650;
 }
 

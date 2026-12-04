@@ -9,9 +9,6 @@ import {
 
 const props = defineProps<{
   stats: ChannelStats;
-  state: ChannelState;
-  connectionCount: number;
-  supportsConnections: boolean;
   persistenceEnabled: boolean;
   /** 配置文件路径，用于“配置：已持久化”的悬浮说明。 */
   configPath: string;
@@ -44,11 +41,6 @@ const bufferLevel = computed(() => {
   return 'normal';
 });
 
-const bufferText = computed(
-  () =>
-    `接收缓冲：${formatByteCount(props.stats.bufferBytes)} / ${formatByteCount(props.stats.bufferLimitBytes)}（${bufferPercent.value}%）\n点击设置缓冲上限`,
-);
-
 const logText = computed(() => {
   if (props.logState.isActive) {
     return `日志记录中：${props.logState.directory ?? ''}\n点击打开日志设置`;
@@ -68,13 +60,8 @@ const configText = computed(() =>
 
 <template>
   <footer class="status-bar">
-    <span class="status-state" :data-state="state" v-tip="channelStateLabel(state)">
-      <span class="state-icon">{{ channelStateIcon(state) }}</span>
-      {{ channelStateLabel(state) }}
-    </span>
-    <span class="sep" />
-    <span>RX <b>{{ formatByteCount(stats.rxBytesTotal) }}</b></span>
-    <span>TX <b>{{ formatByteCount(stats.txBytesTotal) }}</b></span>
+    <span>RX <b class="num">{{ formatByteCount(stats.rxBytesTotal) }}</b></span>
+    <span>TX <b class="num">{{ formatByteCount(stats.txBytesTotal) }}</b></span>
     <span class="speed">↓ {{ formatByteCount(stats.rxBytesPerSecond) }}/s</span>
     <span class="speed">↑ {{ formatByteCount(stats.txBytesPerSecond) }}/s</span>
     <span class="sep" />
@@ -82,29 +69,19 @@ const configText = computed(() =>
       type="button"
       class="status-button buffer-button"
       aria-label="设置接收缓冲上限"
-      v-tip="bufferText"
       @click="emit('open-buffer-settings')"
     >
-      <span>缓冲 {{ bufferPercent }}%</span>
+      <span>缓冲 <span class="num">{{ bufferPercent }}%</span></span>
       <span class="buffer-meter" :data-level="bufferLevel" aria-hidden="true">
         <span class="buffer-fill" :style="{ width: `${bufferPercent}%` }" />
       </span>
     </button>
-    <span v-if="supportsConnections">连接 {{ connectionCount }}</span>
-    <span
-      v-if="scriptRunning"
-      class="script-status"
-      v-tip="`脚本正在运行${scriptName ? `：${scriptName}` : ''}`"
-    >
+    <span v-if="scriptRunning" class="script-status">
       <span class="state-icon">●</span> 脚本 运行中
     </span>
     <template v-if="forwardActive">
       <span class="sep" />
-      <span
-        class="fwd-status"
-        :data-state="forwardState"
-        v-tip="`转发通道：${channelStateLabel(forwardState)}`"
-      >
+      <span class="fwd-status" :data-state="forwardState">
         <span class="state-icon">{{ channelStateIcon(forwardState) }}</span> FWD
         {{ channelStateLabel(forwardState) }}
       </span>
@@ -142,37 +119,22 @@ const configText = computed(() =>
   border-top: 1px solid var(--color-border);
   background: var(--color-panel);
   color: var(--color-text-muted);
-  font-family: var(--font-mono);
+  /* 状态栏的文字标签跟随界面字体，只有数值用等宽，避免整条状态栏与其余界面「两种字体」。 */
+  font-family: var(--font-ui);
   font-size: var(--font-size-small);
   line-height: 16px;
+}
+
+/* 等宽只留给会跳动或需要对齐的数字。 */
+.num,
+.speed {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
 }
 
 b {
   color: var(--color-text);
   font-weight: 600;
-}
-
-.status-state {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  font-weight: 600;
-}
-
-.status-state[data-state="open"] {
-  color: var(--color-success);
-}
-
-.status-state[data-state="opening"] {
-  color: var(--color-warning);
-}
-
-.status-state[data-state="error"] {
-  color: var(--color-danger);
-}
-
-.status-state[data-state="closed"] {
-  color: var(--color-text-muted);
 }
 
 .fwd-status {
@@ -199,7 +161,7 @@ b {
 }
 
 .state-icon {
-  font-size: 9px;
+  font-size: var(--font-size-glyph);
   line-height: 1;
 }
 
@@ -225,6 +187,8 @@ b {
   display: inline-flex;
   align-items: center;
   gap: 4px;
+  /* 状态栏按钮是行内文字控件，不参与全局按钮最小高度（否则状态栏会被撑高）。 */
+  min-height: 0;
   padding: 0;
   border: 0;
   background: transparent;
@@ -236,10 +200,12 @@ b {
 
 .status-button:hover {
   color: var(--color-text);
+  /* 覆盖全局 button:hover 的底色，保持状态栏的通栏观感。 */
+  background: transparent;
 }
 
 .status-button:focus-visible {
-  outline: 1px solid var(--color-accent);
+  outline: var(--focus-ring-width) solid var(--color-accent);
   outline-offset: 1px;
 }
 

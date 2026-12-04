@@ -5,7 +5,7 @@ import {
   FRAME_FLAG_RX_FORWARDED,
   FRAME_FLAG_RX_FORWARD_SERVER,
 } from '../display/binaryFrame';
-import type { ChannelState } from '../types/ipc';
+import type { ChannelState, ConnectionInfo } from '../types/ipc';
 import { formatTimestamp } from '../utils/format';
 
 const props = defineProps<{
@@ -14,6 +14,10 @@ const props = defineProps<{
   state: ChannelState;
   /** 数据区字号（px），用于行高估算与虚拟滚动范围计算。 */
   fontSizePx: number;
+  /** 主通道的一对多连接列表，用于把 conn #N 翻译成对端地址。 */
+  connections: ConnectionInfo[];
+  /** 转发通道的连接列表；转发块同样按 roleIndex 取对应标签。 */
+  forwardConnections: ConnectionInfo[];
 }>();
 
 const emit = defineEmits<{
@@ -385,6 +389,22 @@ function roleLabel(index: number): string {
   return index === 1 ? 'FORWARD' : 'PRIMARY';
 }
 
+/** roleIndex + connectionId → 对端标识（如 127.0.0.1:14387），一对多模式下才有。 */
+const peerLabels = computed(() => {
+  const labels = new Map<string, string>();
+  for (const connection of props.connections) {
+    labels.set(`0:${connection.id}`, connection.label);
+  }
+  for (const connection of props.forwardConnections) {
+    labels.set(`1:${connection.id}`, connection.label);
+  }
+  return labels;
+});
+
+function peerLabel(block: DisplayBlock): string {
+  return peerLabels.value.get(`${block.roleIndex}:${block.connectionId}`) ?? '';
+}
+
 /** 转发服务端每客户端 RX 的去向：写入串口 / 仅显示；其他数据不标注。 */
 function forwardState(block: DisplayBlock): 'forwarded' | 'only-display' | null {
   if (block.directionIndex !== 0) {
@@ -412,14 +432,17 @@ function blockClass(block: DisplayBlock): Record<string, boolean> {
       <span class="head-actions">
         <button
           v-if="followPaused"
-          class="ghost small follow-btn"
-          v-tip="'回到底部并恢复自动跟随'"
+          class="ghost small follow-btn has-icon"
           aria-label="回到底部并恢复自动跟随"
           @click="resumeFollow"
         >
-          回到底部 ↓
+          <span class="icon icon-down-to-line" aria-hidden="true" />
+          回到底部
         </button>
-        <button class="ghost small" aria-label="清空接收窗口" @click="emit('clear')">清空</button>
+        <button class="ghost small has-icon" aria-label="清空接收窗口" @click="emit('clear')">
+          <span class="icon icon-eraser" aria-hidden="true" />
+          清空
+        </button>
       </span>
     </div>
 
@@ -458,6 +481,7 @@ function blockClass(block: DisplayBlock): Record<string, boolean> {
             <span class="role">{{ roleLabel(row.block.roleIndex) }}</span>
             <span v-if="row.block.connectionId > 0" class="conn">
               conn #{{ row.block.connectionId }}
+              <span v-if="peerLabel(row.block)" class="conn-peer">{{ peerLabel(row.block) }}</span>
             </span>
             <span
               v-if="forwardState(row.block) === 'forwarded'"
@@ -512,7 +536,7 @@ function blockClass(block: DisplayBlock): Record<string, boolean> {
   gap: var(--space-2);
   padding: 2px var(--space-2);
   border-bottom: 1px solid var(--color-border);
-  background: rgba(255, 183, 77, 0.08);
+  background: var(--color-warning-soft);
   color: var(--color-warning);
   font-size: var(--font-size-caption);
 }
@@ -549,7 +573,7 @@ function blockClass(block: DisplayBlock): Record<string, boolean> {
   width: auto;
   min-width: 0;
   padding: 2px var(--space-2) 3px;
-  border-bottom: 1px solid rgba(140, 140, 140, 0.16);
+  border-bottom: 1px solid var(--color-hairline);
   box-shadow: inset 2px 0 0 transparent;
 }
 
@@ -559,7 +583,7 @@ function blockClass(block: DisplayBlock): Record<string, boolean> {
 }
 
 .block.dir-sys {
-  background: rgba(255, 183, 77, 0.05);
+  background: var(--color-warning-faint);
   box-shadow: inset 2px 0 0 var(--color-warning);
 }
 
@@ -609,6 +633,14 @@ function blockClass(block: DisplayBlock): Record<string, boolean> {
 
 .conn {
   color: var(--color-text-muted);
+}
+
+/* 一对多模式下的对端地址：等宽字体，紧跟在 conn #N 之后。 */
+.conn-peer {
+  margin-left: 6px;
+  color: var(--color-text-muted);
+  font-family: var(--font-mono);
+  opacity: 0.85;
 }
 
 /* 转发服务端 RX 标注：默认态弱化“已写入”，异常态强调“仅显示”。 */

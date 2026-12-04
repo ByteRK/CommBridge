@@ -156,6 +156,11 @@ export async function setActiveScript(id: string): Promise<ScriptLibrary> {
   return invoke<ScriptLibrary>('set_active_script', { id });
 }
 
+/** 调整脚本在库中的顺序（-1 上移 / +1 下移），返回新的库快照。 */
+export async function moveScript(id: string, delta: number): Promise<ScriptLibrary> {
+  return invoke<ScriptLibrary>('move_script', { id, delta });
+}
+
 export async function setScriptEnabled(enabled: boolean): Promise<ScriptLibrary> {
   return invoke<ScriptLibrary>('set_script_enabled', { enabled });
 }

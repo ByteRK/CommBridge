@@ -6,6 +6,7 @@ import ScriptGuide from './ScriptGuide.vue';
 import {
   createScript,
   deleteScript,
+  moveScript,
   saveScript,
   scriptDetail,
   scriptLibrary,
@@ -41,6 +42,15 @@ const activeName = computed(
 
 const activeScript = computed(() =>
   props.library.scripts.find((script) => script.id === props.library.activeId),
+);
+
+/** 当前选中脚本在列表中的位置，用于上下移按钮的可用状态。 */
+const selectedIndex = computed(() =>
+  props.library.scripts.findIndex((script) => script.id === selectedId.value),
+);
+const canMoveUp = computed(() => selectedIndex.value > 0 && !busy.value);
+const canMoveDown = computed(
+  () => selectedIndex.value >= 0 && selectedIndex.value < props.library.scripts.length - 1 && !busy.value,
 );
 
 function describeError(value: unknown): string {
@@ -195,6 +205,22 @@ async function handleDelete(): Promise<void> {
   }
 }
 
+async function handleMove(delta: number): Promise<void> {
+  if (!detail.value || busy.value) {
+    return;
+  }
+  busy.value = true;
+  error.value = '';
+  info.value = '';
+  try {
+    emit('library-change', await moveScript(detail.value.id, delta));
+  } catch (moveError) {
+    error.value = describeError(moveError);
+  } finally {
+    busy.value = false;
+  }
+}
+
 async function handleSetActive(): Promise<void> {
   if (!detail.value) {
     return;
@@ -252,8 +278,9 @@ onMounted(() => {
     <div class="manager">
       <aside class="script-list">
         <div class="list-head">
-          <span>脚本库</span>
-          <button type="button" class="ghost small" :disabled="busy" @click="handleCreate">
+          <span class="list-title">脚本库 <span class="count">{{ library.scripts.length }}</span></span>
+          <button type="button" class="ghost small has-icon" :disabled="busy" @click="handleCreate">
+            <span class="icon icon-plus" aria-hidden="true" />
             新建
           </button>
         </div>
@@ -279,6 +306,35 @@ onMounted(() => {
             </button>
           </li>
         </ul>
+
+        <div class="list-actions">
+          <button
+            type="button"
+            class="ghost small"
+            :disabled="!canMoveUp"
+            aria-label="脚本上移"
+            @click="handleMove(-1)"
+          >
+            <span class="icon icon-arrow-up" aria-hidden="true" />
+          </button>
+          <button
+            type="button"
+            class="ghost small"
+            :disabled="!canMoveDown"
+            aria-label="脚本下移"
+            @click="handleMove(1)"
+          >
+            <span class="icon icon-arrow-down" aria-hidden="true" />
+          </button>
+          <button
+            type="button"
+            class="danger small"
+            :disabled="busy || !detail || library.scripts.length <= 1"
+            @click="handleDelete"
+          >
+            删除
+          </button>
+        </div>
       </aside>
 
       <ScriptGuide v-if="guideVisible && detail" @close="guideVisible = false" />
@@ -292,10 +348,10 @@ onMounted(() => {
           <span class="spacer" />
           <button
             type="button"
-            class="ghost small"
-            v-tip="'查看 Rhai 基本语法与官方文档入口'"
+            class="ghost small has-icon"
             @click="guideVisible = true"
           >
+            <span class="icon icon-book-open" aria-hidden="true" />
             编写指引
           </button>
           <button
@@ -339,7 +395,7 @@ onMounted(() => {
           <code>state_get</code>、<code>print</code>、<code>now_ms</code>。
         </p>
 
-        <p v-if="error" class="error" v-tip="error">{{ error }}</p>
+        <p v-if="error" class="error">{{ error }}</p>
         <p v-else-if="info" class="info">{{ info }}</p>
       </section>
 
@@ -347,16 +403,8 @@ onMounted(() => {
     </div>
 
     <template #footer>
-      <button
-        type="button"
-        class="danger small"
-        :disabled="busy || !detail || library.scripts.length <= 1"
-        @click="handleDelete"
-      >
-        删除
-      </button>
       <span class="spacer" />
-      <button type="button" class="ghost" :disabled="busy" @click="handleClose">关闭</button>
+      <button type="button" class="ghost" :disabled="busy" @click="handleClose">取消</button>
       <button type="button" class="primary" :disabled="busy || !detail" @click="handleSave">
         {{ busy ? '处理中…' : '保存并应用' }}
       </button>
@@ -385,13 +433,20 @@ onMounted(() => {
   padding-right: var(--space-2);
 }
 
+/* 列表头：12px / 600 标题 + 右侧 ghost small 操作，与 CommandEditorDialog 同参数。 */
 .list-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: var(--space-2);
+  min-height: 24px;
   margin-bottom: var(--space-1);
-  color: var(--color-text-muted);
-  font-size: var(--font-size-small);
+  font-size: var(--font-size-caption);
+}
+
+.list-title {
+  color: var(--color-text);
+  font-weight: 600;
 }
 
 .script-list ul {
@@ -407,8 +462,9 @@ onMounted(() => {
 }
 
 .script-row {
-  display: grid;
-  gap: 2px;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
   width: 100%;
   padding: 5px 6px;
   border: 1px solid transparent;
@@ -425,11 +481,26 @@ onMounted(() => {
 
 .script-row.active {
   border-color: var(--color-accent);
-  background: rgba(74, 158, 255, 0.1);
+  background: var(--color-accent-soft);
+}
+
+/* 列表底部操作行：与 CommandEditorDialog 的 .move-row 同参数。 */
+.list-actions {
+  display: flex;
+  flex: none;
+  gap: var(--space-1);
+  margin-top: var(--space-2);
+  padding-top: var(--space-2);
+  border-top: 1px solid var(--color-border);
+}
+
+.list-actions button {
+  flex: 1;
 }
 
 .row-name {
   display: flex;
+  flex: 1;
   align-items: center;
   gap: 4px;
   min-width: 0;
@@ -454,10 +525,13 @@ onMounted(() => {
 
 .row-meta {
   display: flex;
+  flex: none;
+  align-items: center;
   gap: var(--space-2);
   color: var(--color-text-muted);
   font-family: var(--font-mono);
   font-size: var(--font-size-2xs);
+  white-space: nowrap;
 }
 
 .row-running {
@@ -472,16 +546,18 @@ onMounted(() => {
   min-height: 0;
 }
 
+/* 编辑区头部与 CommandEditorDialog 的 .column-head 同参数：12px / min-height 24px。 */
 .editor-head {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: var(--space-2);
+  min-height: 24px;
+  font-size: var(--font-size-caption);
 }
 
 .running-badge {
   color: var(--color-success);
-  font-size: var(--font-size-small);
   font-weight: 600;
 }
 

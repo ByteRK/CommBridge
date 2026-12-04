@@ -106,12 +106,12 @@ function handleAutoAllowRxChange(event: Event): void {
         </label>
         <button
           v-if="showBroadcast"
-          class="ghost small"
+          class="ghost small has-icon"
           :class="{ active: isBroadcast }"
           :disabled="!supportsConnections"
-          v-tip="'把发送目标切换为“全部连接”'"
           @click="toggleBroadcast"
         >
+          <span class="icon icon-tower-broadcast" aria-hidden="true" />
           全部连接
         </button>
       </span>
@@ -177,7 +177,6 @@ function handleAutoAllowRxChange(event: Event): void {
             class="ghost small"
             :class="{ active: isTarget(connection.id) }"
             :disabled="!isOpen"
-            v-tip="'把发送目标设为该连接'"
             @click="selectTarget(connection.id)"
           >
             发送到此处
@@ -278,7 +277,7 @@ function handleAutoAllowRxChange(event: Event): void {
 }
 
 .state-icon {
-  font-size: 9px;
+  font-size: var(--font-size-glyph);
   line-height: 1;
 }
 
@@ -335,18 +334,18 @@ function handleAutoAllowRxChange(event: Event): void {
 
 .dir-toggle.active {
   border-color: var(--color-accent);
-  background: rgba(74, 158, 255, 0.14);
+  background: var(--color-accent-soft);
   color: var(--color-accent);
 }
 
 .dir-toggle.rx.active {
   border-color: var(--color-success);
-  background: rgba(76, 175, 80, 0.12);
+  background: var(--color-success-soft);
   color: var(--color-success);
 }
 
 .dir-toggle:focus-visible {
-  outline: 1px solid var(--color-accent);
+  outline: var(--focus-ring-width) solid var(--color-accent);
   outline-offset: 1px;
 }
 

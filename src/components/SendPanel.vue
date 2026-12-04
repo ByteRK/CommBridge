@@ -389,8 +389,8 @@ function handleScriptChange(value: string): void {
   }
 }
 
-function handleScriptEnabledToggle(event: Event): void {
-  emit('script-enabled-change', (event.target as HTMLInputElement).checked);
+function toggleScriptEnabled(): void {
+  emit('script-enabled-change', !props.scriptEnabled);
 }
 
 function requestSend(): void {
@@ -437,9 +437,10 @@ onBeforeUnmount(() => {
   <section class="send-panel">
     <div class="panel-head send-head">
       <h3>发送</h3>
-      <span v-if="hexHint" class="head-status error hex-hint" v-tip="hexHintDetail">{{ hexHint }}</span>
-      <span v-else-if="error" class="head-status error" v-tip="error">{{ error }}</span>
-      <span v-else-if="info" class="head-status info" v-tip="info">{{ info }}</span>
+      <span class="format-tag">{{ formatLabel(format) }}</span>
+      <span v-if="hexHint" class="head-status error hex-hint">{{ hexHint }}</span>
+      <span v-else-if="error" class="head-status error">{{ error }}</span>
+      <span v-else-if="info" class="head-status info">{{ info }}</span>
       <span v-else-if="!isOpen" class="head-status muted">通道未打开</span>
       <span v-else class="head-status" />
       <span class="send-meta">
@@ -454,7 +455,7 @@ onBeforeUnmount(() => {
             @update:model-value="handleLineEndingChange"
           />
         </label>
-        <label class="option option-target" v-tip="`发送目标：${targetText}`">
+        <label class="option option-target">
           目标
           <AppSelect
             class="target-select"
@@ -465,9 +466,6 @@ onBeforeUnmount(() => {
             @update:model-value="handleTargetChange"
           />
         </label>
-        <span class="format-tag" v-tip="`当前格式：${formatLabel(format)}`">
-          {{ formatLabel(format) }}
-        </span>
       </span>
     </div>
 
@@ -488,54 +486,45 @@ onBeforeUnmount(() => {
 
     <div class="send-footer">
       <span class="script-group">
-          <button
-            type="button"
-            class="ghost small script-button"
-            :class="{ active: scriptEnabled }"
-            :disabled="!scriptAvailable"
-            v-tip="
-              scriptAvailable
-                ? '管理脚本库'
-                : '转发模式下脚本不启用，请先关闭串口转发'
-            "
-            @click="emit('script-manage')"
-          >
-            脚本
-          </button>
-          <AppSelect
-            class="script-select"
-            compact
-            :model-value="activeScriptId"
-            :options="scriptOptions"
-            :disabled="!scriptAvailable || scripts.length === 0"
-            aria-label="当前脚本"
-            @update:model-value="handleScriptChange"
-          />
-          <label
-            class="script-enable"
-            v-tip="scriptAvailable ? '启用或停止当前脚本' : '转发模式下脚本不启用'"
-          >
-            <input
-              type="checkbox"
-              :checked="scriptEnabled"
-              :disabled="!scriptAvailable || scripts.length === 0"
-              aria-label="启用脚本"
-              @change="handleScriptEnabledToggle"
-            />
-            启用
-          </label>
+        <button
+          type="button"
+          class="ghost small icon-only"
+          :disabled="!scriptAvailable"
+          aria-label="脚本库"
+          @click="emit('script-manage')"
+        >
+          <span class="icon icon-code" aria-hidden="true" />
+        </button>
+        <AppSelect
+          class="script-select"
+          compact
+          :model-value="activeScriptId"
+          :options="scriptOptions"
+          :disabled="!scriptAvailable || scripts.length === 0"
+          aria-label="当前脚本"
+          @update:model-value="handleScriptChange"
+        />
+        <button
+          type="button"
+          class="ghost small has-icon"
+          :class="{ active: scriptEnabled }"
+          :disabled="!scriptAvailable || scripts.length === 0"
+          :aria-label="scriptEnabled ? '停止当前脚本' : '启用当前脚本'"
+          v-tip="scriptAvailable ? '启用或停止当前脚本' : '转发模式下脚本不启用'"
+          @click="toggleScriptEnabled"
+        >
           <span
-            v-if="scriptRunning"
-            class="script-running"
-            v-tip="`脚本正在运行${scriptName ? `：${scriptName}` : ''}`"
-          >
-            ● 运行中
-          </span>
-        </span>
+            class="icon"
+            :class="scriptEnabled ? 'icon-stop' : 'icon-play'"
+            aria-hidden="true"
+          />
+          {{ scriptEnabled ? '停止' : '启用' }}
+        </button>
+      </span>
 
         <span class="footer-sep" aria-hidden="true" />
 
-        <label class="auto-send" v-tip="'按固定间隔自动发送当前内容，关闭通道时自动停止'">
+        <label class="auto-send">
           <input
             type="checkbox"
             :checked="autoSendEnabled"
@@ -550,17 +539,18 @@ onBeforeUnmount(() => {
           min="100"
           step="100"
           :value="autoSendIntervalMs"
-          :disabled="!autoSendEnabled"
+          :disabled="autoSendEnabled"
           aria-label="定时发送间隔（毫秒）"
           @change="handleAutoSendInterval"
         />
         <span class="interval-unit">ms</span>
         <span class="spacer" />
         <button
-          class="primary send-button"
+          class="primary send-button has-icon"
           :disabled="isSending || !isOpen || contentInvalid"
           @click="requestSend"
         >
+          <span class="icon icon-paper-plane" aria-hidden="true" />
           {{ isSending ? '发送中…' : '发送（Ctrl+Enter）' }}
         </button>
     </div>
@@ -573,7 +563,6 @@ onBeforeUnmount(() => {
   flex: 0 0 200px;
   flex-direction: column;
   min-height: 0;
-  border-top: 1px solid var(--color-border);
 }
 
 .send-head {
@@ -627,6 +616,11 @@ onBeforeUnmount(() => {
   line-height: 1.45;
 }
 
+/* 输入区铺满面板宽度，外扩的焦点环会被面板边缘裁掉，改为画在内部。 */
+.send-input:focus {
+  outline-offset: -2px;
+}
+
 .send-footer {
   display: flex;
   align-items: center;
@@ -661,14 +655,13 @@ onBeforeUnmount(() => {
 }
 
 .option-target {
-  flex: 1;
-  min-width: 120px;
+  flex: none;
   max-width: 260px;
 }
 
 .target-select {
-  flex: 1;
-  min-width: 0;
+  flex: none;
+  width: 150px;
 }
 
 .script-group {
@@ -680,22 +673,6 @@ onBeforeUnmount(() => {
 
 .script-select {
   width: 92px;
-}
-
-.script-running {
-  color: var(--color-success);
-  font-size: var(--font-size-small);
-  white-space: nowrap;
-}
-
-.script-enable {
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  gap: 3px;
-  color: var(--color-text-muted);
-  font-size: var(--font-size-small);
-  white-space: nowrap;
 }
 
 .auto-send {

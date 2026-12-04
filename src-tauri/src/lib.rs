@@ -174,6 +174,7 @@ pub fn run() -> tauri::Result<()> {
             commands::script::create_script,
             commands::script::delete_script,
             commands::script::set_active_script,
+            commands::script::move_script,
             commands::script::set_script_enabled,
             commands::script::script_state,
             commands::window::set_system_title_bar,

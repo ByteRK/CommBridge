@@ -183,7 +183,8 @@ export interface AppNoticeEvent {
   message: string;
 }
 
-export type Theme = 'dark' | 'light';
+/** 外观偏好：system 跟随系统；dark/light 为用户显式选择。 */
+export type Theme = 'system' | 'dark' | 'light';
 
 export interface UiConfig {
   theme: Theme;
@@ -192,7 +193,7 @@ export interface UiConfig {
   bufferLimitBytes: number;
   /** [左栏, 右栏] 宽度，单位 CSS px。 */
   columnWidthsPx: [number, number];
-  /** 数据区字号 12–16。 */
+  /** 数据区字号 12–20。 */
   fontSizePx: number;
   /** true 使用系统标题栏；false（默认）使用无边框自绘标题栏。 */
   useSystemTitleBar: boolean;
