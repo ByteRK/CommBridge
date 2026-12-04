@@ -823,14 +823,11 @@ async function refreshScriptState(): Promise<void> {
   }
 }
 
-/** 启动时加载脚本库，并把启用状态/当前脚本同步给后端。 */
+/** 启动时加载脚本库与运行状态。脚本的启用状态由后端在启动时按配置准备，
+ * 首次打开通道即可启动，不依赖这里的时序。 */
 async function loadScriptState(): Promise<void> {
   try {
-    const library = await fetchScriptLibrary();
-    applyScriptLibrary(library);
-    // Pushing enabled state also validates the active source and starts the
-    // script if a channel is already open (normally it is not yet).
-    applyScriptLibrary(await setScriptEnabled(library.enabled));
+    applyScriptLibrary(await fetchScriptLibrary());
     await refreshScriptState();
   } catch (error) {
     noticeMessage.value = describeError(error);

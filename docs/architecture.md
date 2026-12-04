@@ -118,6 +118,7 @@ pub trait Transport: Send {
 ## 6. 发送脚本
 
 - 脚本库元数据在 `AppConfig.script`，每个脚本源码为 `data/scripts/<id>.rhai`；发送框底部的下拉框切换当前脚本。
+- 脚本库由后端拥有：启动时 manager 直接从配置准备启用状态与源码，打开通道即可启动，不依赖界面先同步；界面整体保存配置（`save_config`）时会保留后端当前的脚本库，避免旧快照把启用状态改回去。
 - 只在非转发模式启动；`save_script` / `set_active_script` / `set_script_enabled` 更新库并调用 manager 的 `set_script`。
 - manager 把每个合并后的 RX 载荷投递到 256 条的有界队列；Rhai 线程执行 `on_rx`，队列满只丢脚本事件，不影响显示/日志/统计。
 - 脚本发送以 `ScriptAction` 回到 manager，走与 UI 发送相同的 `Session::send`、TX 回显与日志路径；单次 64 KiB、50 次/秒上限在脚本线程侧限制。

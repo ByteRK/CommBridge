@@ -8,7 +8,8 @@ use tauri::State;
 
 use crate::app::AppState;
 use crate::channel::manager::ScriptStateEvent;
-use crate::config::model::{AppConfig, ScriptMeta};
+use crate::config::model::{AppConfig, ScriptConfig, ScriptMeta};
+use crate::config::ConfigStore;
 use crate::error::{AppError, ErrorCode};
 use crate::script::{self, ScriptOptions};
 use crate::types::now_ms;
@@ -141,8 +142,12 @@ fn detail(state: &AppState, meta: &ScriptMeta) -> Result<ScriptDetailView, AppEr
     })
 }
 
-fn runtime_options(
-    state: &AppState,
+/// Runtime options for the active script, or `None` when scripts are disabled.
+///
+/// Also used when the backend prepares the script at application startup, so
+/// an open channel never depends on the UI having pushed its state first.
+pub(crate) fn runtime_options(
+    store: &ConfigStore,
     config: &AppConfig,
 ) -> Result<Option<ScriptOptions>, AppError> {
     if !config.script.enabled {
@@ -157,10 +162,26 @@ fn runtime_options(
         return Ok(None);
     };
     validate_id(&meta.id)?;
-    let path = script_file(state, &meta.id);
+    let path = store.script_file(&meta.id);
     let source = match fs::read_to_string(&path) {
         Ok(source) => source,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            // The editor shows the built-in default when the file is absent.
+            // Persist that same source so the script which runs is exactly the
+            // one the user sees, instead of silently doing nothing.
+            let source = script::default_script().to_string();
+            if let Some(parent) = path.parent() {
+                let _ = fs::create_dir_all(parent);
+            }
+            if let Err(write_error) = fs::write(&path, &source) {
+                tracing::warn!(
+                    path = %path.display(),
+                    error = %write_error,
+                    "failed to materialize the default script source"
+                );
+            }
+            source
+        }
         Err(error) => {
             return Err(AppError::new(
                 ErrorCode::InvalidConfig,
@@ -179,12 +200,32 @@ fn runtime_options(
 async fn sync_manager(state: &AppState, config: &AppConfig) -> Result<(), AppError> {
     state
         .manager
-        .set_script(runtime_options(state, config)?)
+        .set_script(runtime_options(&state.config, config)?)
         .await
 }
 
-fn save_config(state: &AppState, config: &AppConfig) -> Result<(), AppError> {
-    state.config.save(config.clone())
+/// Applies a script-library mutation and pushes the resulting runtime state to
+/// the manager. The target configuration is derived first so an unreadable or
+/// unparsable source is rejected before the stored configuration changes.
+async fn update_script_state<F>(state: &AppState, mutate: F) -> Result<ScriptLibraryView, AppError>
+where
+    F: Fn(&mut ScriptConfig),
+{
+    let mut preview = state.config.view().config;
+    mutate(&mut preview.script);
+    preview.script.normalize();
+    let options = runtime_options(&state.config, &preview)?;
+    if let Some(options) = options.as_ref() {
+        script::validate(&options.source)
+            .map_err(|message| AppError::new(ErrorCode::InvalidConfig, message))?;
+    }
+    let outcome = state.config.update_script(mutate);
+    if let Some(error) = outcome.error {
+        // The change is live for this session; only the file write failed.
+        tracing::warn!(message = %error.message, "script configuration not persisted");
+    }
+    state.manager.set_script(options).await?;
+    Ok(library(&outcome.config))
 }
 
 #[tauri::command]
@@ -226,25 +267,40 @@ pub async fn save_script(
     script::validate(&request.source)
         .map_err(|message| AppError::new(ErrorCode::InvalidConfig, message))?;
 
-    let mut config = state.config.view().config;
-    let Some(index) = config
+    let config = state.config.view().config;
+    if !config
         .script
         .scripts
         .iter()
-        .position(|script| script.id == request.id)
-    else {
+        .any(|script| script.id == request.id)
+    {
         return Err(AppError::new(ErrorCode::InvalidConfig, "脚本不存在"));
-    };
-    let interval_ms = clamp_interval(request.interval_ms);
-    write_source(&state, &request.id, &request.source)?;
-    config.script.scripts[index].name = request.name.trim().to_string();
-    config.script.scripts[index].interval_ms = interval_ms;
-    save_config(&state, &config)?;
-
-    if config.script.active_id == request.id {
-        sync_manager(&state, &config).await?;
     }
-    detail(&state, &config.script.scripts[index])
+    let id = request.id.clone();
+    let name = request.name.trim().to_string();
+    let interval_ms = clamp_interval(request.interval_ms);
+    write_source(&state, &id, &request.source)?;
+    let outcome = state.config.update_script(|script| {
+        if let Some(meta) = script.scripts.iter_mut().find(|script| script.id == id) {
+            meta.name = name;
+            meta.interval_ms = interval_ms;
+        }
+    });
+    if let Some(error) = outcome.error {
+        tracing::warn!(message = %error.message, "script metadata not persisted");
+    }
+
+    if outcome.config.script.active_id == id {
+        sync_manager(&state, &outcome.config).await?;
+    }
+    let meta = outcome
+        .config
+        .script
+        .scripts
+        .iter()
+        .find(|script| script.id == request.id)
+        .ok_or_else(|| AppError::internal("保存脚本后找不到记录"))?;
+    detail(&state, meta)
 }
 
 #[tauri::command]
@@ -252,7 +308,7 @@ pub async fn create_script(
     state: State<'_, AppState>,
     request: CreateScriptRequest,
 ) -> Result<ScriptDetailView, AppError> {
-    let mut config = state.config.view().config;
+    let config = state.config.view().config;
     let base = format!("s{}", now_ms());
     let mut id = base.clone();
     let mut suffix = 1_u32;
@@ -279,13 +335,18 @@ pub async fn create_script(
         clamp_interval(request.interval_ms)
     };
     write_source(&state, &id, &source)?;
-    config.script.scripts.push(ScriptMeta {
-        id: id.clone(),
-        name: name.clone(),
-        interval_ms,
+    let outcome = state.config.update_script(|script| {
+        script.scripts.push(ScriptMeta {
+            id: id.clone(),
+            name: name.clone(),
+            interval_ms,
+        });
     });
-    save_config(&state, &config)?;
-    let meta = config
+    if let Some(error) = outcome.error {
+        tracing::warn!(message = %error.message, "script metadata not persisted");
+    }
+    let meta = outcome
+        .config
         .script
         .scripts
         .iter()
@@ -300,34 +361,32 @@ pub async fn delete_script(
     id: String,
 ) -> Result<ScriptLibraryView, AppError> {
     validate_id(&id)?;
-    let mut config = state.config.view().config;
+    let config = state.config.view().config;
     if config.script.scripts.len() <= 1 {
         return Err(AppError::new(ErrorCode::InvalidConfig, "至少保留一个脚本"));
     }
-    let Some(index) = config
-        .script
-        .scripts
-        .iter()
-        .position(|script| script.id == id)
-    else {
+    if !config.script.scripts.iter().any(|script| script.id == id) {
         return Err(AppError::new(ErrorCode::InvalidConfig, "脚本不存在"));
-    };
+    }
     let active_changed = config.script.active_id == id;
-    config.script.scripts.remove(index);
-    if active_changed {
-        config.script.active_id = config
-            .script
-            .scripts
-            .first()
-            .map(|script| script.id.clone())
-            .unwrap_or_default();
+    let outcome = state.config.update_script(|script| {
+        script.scripts.retain(|script| script.id != id);
+        if script.active_id == id {
+            script.active_id = script
+                .scripts
+                .first()
+                .map(|script| script.id.clone())
+                .unwrap_or_default();
+        }
+    });
+    if let Some(error) = outcome.error {
+        tracing::warn!(message = %error.message, "script metadata not persisted");
     }
     let _ = fs::remove_file(script_file(&state, &id));
-    save_config(&state, &config)?;
     if active_changed {
-        sync_manager(&state, &config).await?;
+        sync_manager(&state, &outcome.config).await?;
     }
-    Ok(library(&config))
+    Ok(library(&outcome.config))
 }
 
 #[tauri::command]
@@ -336,17 +395,14 @@ pub async fn set_active_script(
     id: String,
 ) -> Result<ScriptLibraryView, AppError> {
     validate_id(&id)?;
-    let mut config = state.config.view().config;
+    let config = state.config.view().config;
     if !config.script.scripts.iter().any(|script| script.id == id) {
         return Err(AppError::new(ErrorCode::InvalidConfig, "脚本不存在"));
     }
     if config.script.active_id == id {
         return Ok(library(&config));
     }
-    config.script.active_id = id;
-    save_config(&state, &config)?;
-    sync_manager(&state, &config).await?;
-    Ok(library(&config))
+    update_script_state(&state, |script| script.active_id = id.clone()).await
 }
 
 #[tauri::command]
@@ -354,14 +410,64 @@ pub async fn set_script_enabled(
     state: State<'_, AppState>,
     enabled: bool,
 ) -> Result<ScriptLibraryView, AppError> {
-    let mut config = state.config.view().config;
-    config.script.enabled = enabled;
-    save_config(&state, &config)?;
-    sync_manager(&state, &config).await?;
-    Ok(library(&config))
+    update_script_state(&state, |script| script.enabled = enabled).await
 }
 
 #[tauri::command]
 pub async fn script_state(state: State<'_, AppState>) -> Result<ScriptStateEvent, AppError> {
     state.manager.script_state().await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::runtime_options;
+    use crate::config::ConfigStore;
+    use crate::script;
+
+    fn test_store() -> (tempfile::TempDir, ConfigStore) {
+        let target = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target");
+        std::fs::create_dir_all(&target).expect("target dir");
+        let directory = tempfile::Builder::new()
+            .prefix("commbridge-script-runtime-")
+            .tempdir_in(target)
+            .expect("temp dir");
+        let store = ConfigStore::new(directory.path());
+        (directory, store)
+    }
+
+    #[test]
+    fn missing_active_source_is_materialized_before_startup() {
+        let (_directory, store) = test_store();
+        let update = store.update_script(|script| {
+            script.enabled = true;
+            script.active_id = "main".to_string();
+        });
+        assert!(update.error.is_none(), "{:?}", update.error);
+
+        let config = store.view().config;
+        let options = runtime_options(&store, &config)
+            .expect("options load")
+            .expect("enabled");
+        assert_eq!(options.id, "main");
+        // The script that runs is the one the editor shows.
+        assert_eq!(options.source, script::default_script());
+        assert!(
+            store.script_file("main").exists(),
+            "the default source should be written next to the config"
+        );
+        let again = runtime_options(&store, &config)
+            .expect("options reload")
+            .expect("enabled");
+        assert_eq!(again.source, options.source);
+    }
+
+    #[test]
+    fn disabled_scripts_load_no_source() {
+        let (_directory, store) = test_store();
+        let config = store.view().config;
+        assert!(!config.script.enabled);
+        assert!(runtime_options(&store, &config)
+            .expect("options load")
+            .is_none());
+    }
 }

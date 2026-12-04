@@ -88,7 +88,9 @@ pub struct ChannelManager {
 }
 
 impl ChannelManager {
-    pub fn spawn(app: AppHandle) -> ManagerHandle {
+    /// `script_options` is prepared from the persisted configuration at startup
+    /// so the first channel open does not depend on the UI pushing it first.
+    pub fn spawn(app: AppHandle, script_options: Option<ScriptOptions>) -> ManagerHandle {
         let (command_tx, command_rx) = mpsc::channel(MANAGER_COMMAND_CAPACITY);
         let (event_tx, event_rx) = mpsc::channel(MANAGER_EVENT_CAPACITY);
         let (script_actions_tx, script_actions_rx) = mpsc::unbounded_channel();
@@ -105,7 +107,7 @@ impl ChannelManager {
             display_seq: 1,
             forward_rx_owner: None,
             auto_allow_forward_rx: true,
-            script_options: None,
+            script_options,
             script_host: None,
             script_actions_tx,
             script_actions_rx,
@@ -589,6 +591,10 @@ impl ChannelManager {
         if let Some(mut host) = self.script_host.take() {
             host.stop();
         }
+        // A script that ended on its own (compile/runtime error) leaves its last
+        // action queued. Discard whatever the stopped generation produced so a
+        // freshly restarted script cannot be stopped by a previous failure.
+        while self.script_actions_rx.try_recv().is_ok() {}
         self.script_queue_dropped = false;
         if was_running {
             self.emit_script_state(None);

@@ -65,7 +65,7 @@ enum ScriptEvent {
 }
 
 pub struct ScriptHost {
-    events: SyncSender<ScriptEvent>,
+    events: Option<SyncSender<ScriptEvent>>,
     join: Option<JoinHandle<()>>,
 }
 
@@ -80,7 +80,7 @@ impl ScriptHost {
             .spawn(move || run(options, receiver, actions))
             .map_err(|error| format!("启动脚本线程失败: {error}"))?;
         Ok(Self {
-            events,
+            events: Some(events),
             join: Some(join),
         })
     }
@@ -88,7 +88,10 @@ impl ScriptHost {
     /// Queues one coalesced RX payload for `on_rx`. Returns false when the queue
     /// is full (the payload is still displayed/logged; only the script misses it).
     pub fn feed_rx(&self, connection_id: u32, bytes: Vec<u8>) -> bool {
-        match self.events.try_send(ScriptEvent::Rx {
+        let Some(events) = self.events.as_ref() else {
+            return false;
+        };
+        match events.try_send(ScriptEvent::Rx {
             connection_id,
             bytes,
         }) {
@@ -97,20 +100,28 @@ impl ScriptHost {
         }
     }
 
+    /// Stops the script thread and waits for it to exit.
+    ///
+    /// The shutdown request is queued first for a prompt exit, but the sender is
+    /// then dropped unconditionally: if the bounded event queue happens to be
+    /// full the request cannot be queued, and closing the channel is what wakes
+    /// the thread with `Disconnected`. Joining must never block the manager
+    /// forever on an undeliverable message.
     pub fn stop(&mut self) {
-        let _ = self.events.try_send(ScriptEvent::Shutdown);
-        if let Some(join) = self.join.take() {
-            let _ = join.join();
+        let Some(join) = self.join.take() else {
+            return;
+        };
+        if let Some(events) = self.events.take() {
+            let _ = events.try_send(ScriptEvent::Shutdown);
+            drop(events);
         }
+        let _ = join.join();
     }
 }
 
 impl Drop for ScriptHost {
     fn drop(&mut self) {
-        if let Some(join) = self.join.take() {
-            let _ = self.events.try_send(ScriptEvent::Shutdown);
-            let _ = join.join();
-        }
+        self.stop();
     }
 }
 

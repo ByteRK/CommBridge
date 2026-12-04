@@ -6,7 +6,7 @@ use std::sync::Mutex;
 
 use fs2::FileExt;
 
-use crate::config::model::{AppConfig, ConfigView};
+use crate::config::model::{AppConfig, ConfigView, ScriptConfig};
 use crate::config::probe_writable;
 use crate::error::{AppError, ErrorCode};
 
@@ -67,11 +67,15 @@ impl ConfigStore {
         }
     }
 
-    pub fn view(&self) -> ConfigView {
-        let state = match self.state.lock() {
+    fn lock(&self) -> std::sync::MutexGuard<'_, ConfigState> {
+        match self.state.lock() {
             Ok(state) => state,
             Err(poisoned) => poisoned.into_inner(),
-        };
+        }
+    }
+
+    pub fn view(&self) -> ConfigView {
+        let state = self.lock();
         ConfigView {
             config: state.config.clone(),
             is_persistence_enabled: state.is_persistence_enabled,
@@ -93,11 +97,43 @@ impl ConfigStore {
         self.scripts_dir().join(format!("{id}.rhai"))
     }
 
-    pub fn save(&self, mut config: AppConfig) -> Result<(), AppError> {
-        let mut state = match self.state.lock() {
-            Ok(state) => state,
-            Err(poisoned) => poisoned.into_inner(),
-        };
+    #[cfg(test)]
+    pub fn save(&self, config: AppConfig) -> Result<(), AppError> {
+        let mut state = self.lock();
+        self.persist(&mut state, config)
+    }
+
+    /// Full save sent by the UI. The script library is owned by the backend
+    /// (its sources live under `<data>/scripts` and every change goes through a
+    /// script command), so the stored library always wins: a UI snapshot built
+    /// before an enable/disable round trip must not revert it.
+    pub fn save_from_frontend(&self, mut config: AppConfig) -> Result<(), AppError> {
+        let mut state = self.lock();
+        config.script = state.config.script.clone();
+        self.persist(&mut state, config)
+    }
+
+    /// Applies one script-library mutation under the same lock used by save,
+    /// so a concurrent full UI save and a script command can never lose each
+    /// other's changes. The in-memory configuration always reflects the
+    /// mutation; `error` only reports that it could not be written to disk.
+    pub fn update_script<F>(&self, mutate: F) -> ScriptUpdate
+    where
+        F: FnOnce(&mut ScriptConfig),
+    {
+        let mut state = self.lock();
+        let mut config = state.config.clone();
+        mutate(&mut config.script);
+        let error = self.persist(&mut state, config.clone()).err();
+        ScriptUpdate { config, error }
+    }
+
+    fn persist(&self, state: &mut ConfigState, mut config: AppConfig) -> Result<(), AppError> {
+        config.script.normalize();
+        config.schema_version = 1;
+        // Keep the session's configuration current even when the file cannot be
+        // written: runtime features must not depend on a writable data folder.
+        state.config = config.clone();
         if !state.is_persistence_enabled {
             return Err(AppError::new(
                 ErrorCode::ConfigNotWritable,
@@ -107,8 +143,6 @@ impl ConfigStore {
                     .unwrap_or_else(|| "配置目录不可写".to_string()),
             ));
         }
-        config.script.normalize();
-        config.schema_version = 1;
         let serialized = serde_json::to_string_pretty(&config).map_err(|error| {
             AppError::new(ErrorCode::InvalidConfig, format!("配置序列化失败: {error}"))
         })?;
@@ -127,10 +161,16 @@ impl ConfigStore {
                 format!("替换配置文件失败: {error}"),
             )
         })?;
-        state.config = config;
         state.error = None;
         Ok(())
     }
+}
+
+/// Result of [`ConfigStore::update_script`]: the configuration after the
+/// mutation plus an optional persistence error (the change is live either way).
+pub struct ScriptUpdate {
+    pub config: AppConfig,
+    pub error: Option<AppError>,
 }
 
 fn try_lock(lock_path: &Path) -> std::io::Result<File> {
@@ -270,6 +310,58 @@ mod tests {
         assert_eq!(view.config.ui.theme, Theme::Light);
         assert_eq!(view.config.commands, sample_config().commands);
         assert_eq!(view.config.script, sample_config().script);
+    }
+
+    #[test]
+    fn a_stale_ui_save_does_not_revert_the_script_library() {
+        let directory = test_dir();
+        let store = ConfigStore::new(directory.path());
+        let stale = sample_config();
+        store.save(stale.clone()).expect("save");
+
+        // The script command flips the flag; the UI snapshot was built before.
+        let update = store.update_script(|script| script.enabled = false);
+        assert!(update.error.is_none(), "{:?}", update.error);
+        let mut snapshot = stale.clone();
+        snapshot.script.enabled = true;
+        snapshot.script.active_id = "main".to_string();
+        snapshot.script.scripts = vec![ScriptMeta {
+            id: "main".to_string(),
+            name: "旧快照".to_string(),
+            interval_ms: 1000,
+        }];
+        // The UI save also carries unrelated changes that must be kept.
+        snapshot.ui.font_size_px = 12;
+        store.save_from_frontend(snapshot).expect("frontend save");
+
+        let view = store.view();
+        assert!(
+            !view.config.script.enabled,
+            "stale UI script state must not win"
+        );
+        assert_eq!(view.config.script.active_id, "main");
+        assert_eq!(view.config.script.scripts.len(), 1);
+        assert_eq!(
+            view.config.script.scripts[0].name, "默认脚本",
+            "stale UI script list must not win"
+        );
+        assert_eq!(view.config.ui.font_size_px, 12);
+    }
+
+    #[test]
+    fn script_update_keeps_the_rest_of_the_configuration() {
+        let directory = test_dir();
+        let store = ConfigStore::new(directory.path());
+        store.save(sample_config()).expect("save");
+
+        let update = store.update_script(|script| {
+            script.enabled = false;
+            script.active_id = "main".to_string();
+        });
+        assert!(update.error.is_none(), "{:?}", update.error);
+        assert!(!update.config.script.enabled);
+        assert_eq!(update.config.ui.theme, Theme::Light);
+        assert_eq!(update.config.last_channel, sample_config().last_channel);
     }
 
     #[test]

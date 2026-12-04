@@ -112,8 +112,19 @@ pub fn run() -> tauri::Result<()> {
             migrate_legacy_data(exe_dir, &data_dir);
             tracing::info!(path = %data_dir.display(), "using data directory");
             let config = Arc::new(ConfigStore::new(&data_dir));
-            let use_system_title_bar = config.view().config.ui.use_system_title_bar;
-            let manager = ChannelManager::spawn(app.handle().clone());
+            let initial = config.view();
+            let use_system_title_bar = initial.config.ui.use_system_title_bar;
+            // Prepare the enabled send script before the window exists: opening
+            // the first channel then starts it immediately, without depending on
+            // the UI having pushed its copy of the configuration.
+            let initial_script = match commands::script::runtime_options(&config, &initial.config) {
+                Ok(options) => options,
+                Err(error) => {
+                    tracing::warn!(message = %error.message, "脚本配置不可用，启动时忽略");
+                    None
+                }
+            };
+            let manager = ChannelManager::spawn(app.handle().clone(), initial_script);
             app.manage(AppState { manager, config });
 
             let profile = resolve_webview_profile(app, &data_dir)?;
