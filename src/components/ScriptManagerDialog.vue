@@ -8,7 +8,6 @@ import {
   scriptDetail,
   scriptLibrary,
   setActiveScript,
-  setScriptEnabled,
 } from '../services/tauri/channelService';
 import type { ScriptDetail, ScriptLibrary, ScriptState } from '../types/ipc';
 
@@ -203,33 +202,6 @@ async function handleSetActive(): Promise<void> {
   }
 }
 
-async function handleEnabledChange(event: Event): Promise<void> {
-  const target = event.target as HTMLInputElement | null;
-  const enabled = target?.checked ?? false;
-  if (enabled && dirty.value) {
-    const saved = await saveCurrent(false);
-    if (!saved) {
-      if (target) {
-        target.checked = false;
-      }
-      return;
-    }
-  }
-  busy.value = true;
-  error.value = '';
-  try {
-    emit('library-change', await setScriptEnabled(enabled));
-    info.value = enabled ? '已启用脚本' : '已停止脚本';
-  } catch (enabledError) {
-    error.value = describeError(enabledError);
-    if (target) {
-      target.checked = props.library.enabled;
-    }
-  } finally {
-    busy.value = false;
-  }
-}
-
 function markDirty(): void {
   dirty.value = true;
   info.value = '';
@@ -291,19 +263,11 @@ onMounted(() => {
 
       <section v-if="detail" class="editor">
         <div class="editor-head">
-          <label class="check-row">
-            <input
-              type="checkbox"
-              :checked="library.enabled"
-              :disabled="busy"
-              @change="handleEnabledChange"
-            />
-            启用脚本
-          </label>
           <span v-if="state.running" class="running-badge">
             ● 运行中{{ state.name ? `：${state.name}` : '' }}
           </span>
           <span v-else class="muted">未运行 · 当前脚本：{{ activeName }}</span>
+          <span class="muted">启停请用发送框的「启用」</span>
           <span class="spacer" />
           <button
             type="button"
@@ -476,14 +440,6 @@ onMounted(() => {
   flex-wrap: wrap;
   align-items: center;
   gap: var(--space-2);
-}
-
-.check-row {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1);
-  color: var(--color-text);
-  font-size: var(--font-size-small);
 }
 
 .running-badge {

@@ -44,6 +44,7 @@ const emit = defineEmits<{
   (event: 'auto-send-interval-change', intervalMs: number): void;
   (event: 'script-manage'): void;
   (event: 'script-change', id: string): void;
+  (event: 'script-enabled-change', enabled: boolean): void;
 }>();
 
 const textareaRef = ref<HTMLTextAreaElement | null>(null);
@@ -152,6 +153,10 @@ function handleScriptChange(value: string): void {
   }
 }
 
+function handleScriptEnabledToggle(event: Event): void {
+  emit('script-enabled-change', (event.target as HTMLInputElement).checked);
+}
+
 function requestSend(): void {
   if (props.isSending || !props.isOpen) {
     return;
@@ -241,6 +246,19 @@ watch(
           aria-label="当前脚本"
           @update:model-value="handleScriptChange"
         />
+        <label
+          class="script-enable"
+          v-tip="scriptAvailable ? '启用或停止当前脚本（主界面直接启停）' : '转发模式下脚本不启用'"
+        >
+          <input
+            type="checkbox"
+            :checked="scriptEnabled"
+            :disabled="!scriptAvailable || scripts.length === 0"
+            aria-label="启用脚本"
+            @change="handleScriptEnabledToggle"
+          />
+          启用
+        </label>
         <span
           v-if="scriptRunning"
           class="script-running"
@@ -369,6 +387,16 @@ watch(
 
 .script-running {
   color: var(--color-success);
+  font-size: var(--font-size-small);
+  white-space: nowrap;
+}
+
+.script-enable {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 3px;
+  color: var(--color-text-muted);
   font-size: var(--font-size-small);
   white-space: nowrap;
 }

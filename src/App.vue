@@ -841,6 +841,17 @@ async function handleScriptChange(id: string): Promise<void> {
     applyScriptLibrary(await setActiveScript(id));
     await refreshScriptState();
   } catch (error) {
+    applyScriptLibrary(scriptLibrary.value);
+    noticeMessage.value = describeError(error);
+  }
+}
+
+async function handleScriptEnabledChange(enabled: boolean): Promise<void> {
+  try {
+    applyScriptLibrary(await setScriptEnabled(enabled));
+    await refreshScriptState();
+  } catch (error) {
+    applyScriptLibrary(scriptLibrary.value);
     noticeMessage.value = describeError(error);
   }
 }
@@ -1669,6 +1680,7 @@ onUnmounted(() => {
           @auto-send-interval-change="handleAutoSendIntervalChange"
           @script-manage="openScriptManager"
           @script-change="handleScriptChange"
+          @script-enabled-change="handleScriptEnabledChange"
         />
       </section>
 
