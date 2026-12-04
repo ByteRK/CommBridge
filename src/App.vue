@@ -1712,6 +1712,8 @@ onUnmounted(() => {
           :has-overflow="hasOverflow"
           :state="channelState"
           :font-size-px="fontSizePx"
+          :connections="connections"
+          :forward-connections="forwardConnections"
           @clear="handleClear"
           @dismiss-overflow="hasOverflow = false"
         />

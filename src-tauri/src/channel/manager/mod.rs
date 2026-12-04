@@ -797,7 +797,16 @@ impl ChannelManager {
         received_at_ms: u64,
         text: &str,
     ) {
-        let Some(format) = self.session(role).map(|session| session.format) else {
+        let Some((format, peer)) = self.session(role).map(|session| {
+            // 一对多时把连接的对端标识（ip:port）一并写进日志，便于区分客户端。
+            let peer = session
+                .connections
+                .iter()
+                .find(|connection| connection.id == connection_id)
+                .map(|connection| connection.label.trim().to_string())
+                .filter(|label| !label.is_empty());
+            (session.format, peer)
+        }) else {
             return;
         };
         let Some(handle) = self.log.as_ref() else {
@@ -808,6 +817,7 @@ impl ChannelManager {
             direction,
             role,
             connection_id,
+            peer,
             format,
             text: text.to_string(),
         };
