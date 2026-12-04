@@ -11,7 +11,9 @@ use crate::constants::{
     MAX_PENDING_RX_BYTES, RX_COALESCE_IDLE_MS, RX_COALESCE_MAX_HOLD_MS,
 };
 use crate::error::ErrorCode;
-use crate::ipc::data_frame::{self, DataFrame, FrameKind};
+use crate::ipc::data_frame::{
+    self, DataFrame, FrameKind, FRAME_FLAG_RX_FORWARDED, FRAME_FLAG_RX_FORWARD_SERVER,
+};
 use crate::transport::{SendTarget, TransportEvent};
 use crate::types::{now_ms, ChannelRole, ChannelState, ConnectionId, Direction, DisplayFormat};
 
@@ -104,13 +106,16 @@ impl ChannelManager {
             ChannelRole::Forward => self.primary.is_some(),
         };
         // Only the RX owner of a forwarding server writes back to the serial
-        // port. Every other client is still displayed and counted.
+        // port. Every other client is still displayed and counted; the display
+        // frame carries the fate so the UI can mark it.
+        let forward_server = role == ChannelRole::Forward && self.forward_is_server();
         let rx_allowed = role != ChannelRole::Forward
             || rx_forward_allowed(
                 self.forward_is_server(),
                 self.forward_rx_owner,
                 connection_id,
             );
+        let flags = rx_display_flags(forward_server, rx_allowed);
         let forward_payload = if needs_forward && rx_allowed {
             Some(bytes.clone())
         } else {
@@ -125,7 +130,7 @@ impl ChannelManager {
         } else {
             None
         };
-        self.queue_rx(role, connection_id, bytes, received_at_ms);
+        self.queue_rx(role, connection_id, flags, bytes, received_at_ms);
         if let Some(payload) = forward_payload {
             self.forward_payload(role, payload).await;
         }
@@ -153,24 +158,23 @@ impl ChannelManager {
         &mut self,
         role: ChannelRole,
         connection_id: ConnectionId,
+        flags: u16,
         bytes: Bytes,
         received_at_ms: u64,
     ) {
         if bytes.is_empty() {
             return;
         }
-        if let Some(pending) = self
-            .pending_rx
-            .iter_mut()
-            .rev()
-            .find(|pending| pending.role == role && pending.connection_id == connection_id)
-        {
+        if let Some(pending) = self.pending_rx.iter_mut().rev().find(|pending| {
+            pending.role == role && pending.connection_id == connection_id && pending.flags == flags
+        }) {
             pending.bytes.extend_from_slice(&bytes);
             pending.last_at_ms = received_at_ms;
         } else {
             self.pending_rx.push(PendingRx {
                 role,
                 connection_id,
+                flags,
                 received_at_ms,
                 last_at_ms: received_at_ms,
                 bytes: bytes.to_vec(),
@@ -209,6 +213,7 @@ impl ChannelManager {
             self.process_rx(
                 pending.role,
                 pending.connection_id,
+                pending.flags,
                 Bytes::from(pending.bytes),
                 pending.received_at_ms,
             );
@@ -317,6 +322,7 @@ impl ChannelManager {
             self.process_rx(
                 pending.role,
                 pending.connection_id,
+                pending.flags,
                 Bytes::from(pending.bytes),
                 pending.received_at_ms,
             );
@@ -327,6 +333,7 @@ impl ChannelManager {
         &mut self,
         role: ChannelRole,
         connection_id: ConnectionId,
+        flags: u16,
         bytes: Bytes,
         received_at_ms: u64,
     ) {
@@ -336,7 +343,8 @@ impl ChannelManager {
         let mut format = DisplayFormat::Ascii;
         let mut drop_notice = None;
         if let Some(session) = self.session_mut(role) {
-            let chunk = session.make_rx_chunk(base_seq, bytes, received_at_ms, connection_id);
+            let chunk =
+                session.make_rx_chunk(base_seq, bytes, received_at_ms, connection_id, flags);
             chunk_start_offset = chunk.start_offset;
             payload = chunk.payload.clone();
             format = session.format;
@@ -356,6 +364,7 @@ impl ChannelManager {
                     kind: FrameKind::Entry,
                     role,
                     direction: Direction::Rx,
+                    flags,
                     seq: base_seq,
                     received_at_ms,
                     connection_id,
@@ -444,6 +453,7 @@ impl ChannelManager {
             kind: FrameKind::Drop,
             role,
             direction: Direction::System,
+            flags: 0,
             seq: notice.oldest_display_seq,
             received_at_ms: now_ms(),
             connection_id: 0,
@@ -482,6 +492,7 @@ impl ChannelManager {
                 let received_at_ms = chunk.received_at_ms;
                 let connection_id = chunk.connection_id;
                 let direction = chunk.direction;
+                let flags = chunk.flags;
                 let payload = chunk.payload.clone();
                 if let Some(session) = self.session_mut(role) {
                     let _ = session.push_chunk(chunk);
@@ -498,6 +509,7 @@ impl ChannelManager {
                     kind: FrameKind::Entry,
                     role,
                     direction,
+                    flags,
                     seq: base_seq,
                     received_at_ms,
                     connection_id,
@@ -509,6 +521,7 @@ impl ChannelManager {
             kind: FrameKind::ReplayDone,
             role: ChannelRole::Primary,
             direction: Direction::System,
+            flags: 0,
             seq: 0,
             received_at_ms: now_ms(),
             connection_id: 0,
@@ -521,6 +534,7 @@ impl ChannelManager {
             kind: FrameKind::Reset,
             role: ChannelRole::Primary,
             direction: Direction::System,
+            flags: 0,
             seq: 0,
             received_at_ms: now_ms(),
             connection_id: 0,
@@ -653,5 +667,41 @@ fn push_utf8_display_text(output: &mut String, text: &str) {
             value if value.is_control() => output.push('.'),
             value => output.push(value),
         }
+    }
+}
+
+/// Display annotation bits for one received chunk. Only forwarding-server
+/// traffic is annotated: RX there is exclusive and toggled per client, so the
+/// receive window must show whether the chunk actually reached the serial port.
+fn rx_display_flags(forward_server: bool, forwarded: bool) -> u16 {
+    if !forward_server {
+        return 0;
+    }
+    FRAME_FLAG_RX_FORWARD_SERVER
+        | if forwarded {
+            FRAME_FLAG_RX_FORWARDED
+        } else {
+            0
+        }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::rx_display_flags;
+    use crate::ipc::data_frame::{FRAME_FLAG_RX_FORWARDED, FRAME_FLAG_RX_FORWARD_SERVER};
+
+    #[test]
+    fn primary_and_directed_traffic_is_not_annotated() {
+        assert_eq!(rx_display_flags(false, true), 0);
+        assert_eq!(rx_display_flags(false, false), 0);
+    }
+
+    #[test]
+    fn forwarding_server_marks_whether_rx_reached_serial() {
+        assert_eq!(
+            rx_display_flags(true, true),
+            FRAME_FLAG_RX_FORWARD_SERVER | FRAME_FLAG_RX_FORWARDED
+        );
+        assert_eq!(rx_display_flags(true, false), FRAME_FLAG_RX_FORWARD_SERVER);
     }
 }

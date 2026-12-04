@@ -9,6 +9,14 @@ export const FRAME_KIND_DROP = 2;
 export const FRAME_KIND_RESET = 3;
 export const FRAME_KIND_REPLAY_DONE = 4;
 
+/**
+ * Entry 帧标志位（帧头 10..12 字节）。
+ * 串口转发服务端的 RX 是每客户端互斥开关：未开启 RX 的设备数据只显示、
+ * 不写串口，后端用这两个标志告诉前端该块数据的真实去向。
+ */
+export const FRAME_FLAG_RX_FORWARDED = 1 << 0;
+export const FRAME_FLAG_RX_FORWARD_SERVER = 1 << 1;
+
 export type FrameKind =
   | typeof FRAME_KIND_ENTRY
   | typeof FRAME_KIND_DROP
@@ -19,6 +27,8 @@ export interface DecodedFrame {
   kind: FrameKind;
   roleIndex: number;
   directionIndex: number;
+  /** `FRAME_FLAG_*` 位；无标注的帧为 0。 */
+  flags: number;
   seq: number;
   receivedAtMs: number;
   connectionId: number;
@@ -60,6 +70,7 @@ export function decodeDataFrame(buffer: ArrayBuffer): DecodedFrame {
     kind,
     roleIndex: view.getUint8(8),
     directionIndex: view.getUint8(9),
+    flags: view.getUint16(10, true),
     seq: readUint64(view, 12),
     receivedAtMs: readUint64(view, 20),
     connectionId: view.getUint32(28, true),

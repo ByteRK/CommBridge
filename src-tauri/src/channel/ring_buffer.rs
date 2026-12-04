@@ -15,6 +15,9 @@ pub struct BufferedChunk {
     pub received_at_ms: u64,
     pub direction: Direction,
     pub connection_id: ConnectionId,
+    /// Forwarding annotation captured when the chunk arrived; replayed as-is so
+    /// "written to serial" / "display only" stays accurate after a replay.
+    pub flags: u16,
     pub payload: Bytes,
 }
 
@@ -113,6 +116,7 @@ mod tests {
             received_at_ms: 0,
             direction: Direction::Rx,
             connection_id: 0,
+            flags: 0,
             payload: Bytes::from(vec![0_u8; bytes]),
         }
     }

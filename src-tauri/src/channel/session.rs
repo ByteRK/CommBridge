@@ -148,6 +148,7 @@ impl Session {
         bytes: Bytes,
         received_at_ms: u64,
         connection_id: ConnectionId,
+        flags: u16,
     ) -> BufferedChunk {
         let chunk = BufferedChunk {
             display_seq,
@@ -155,6 +156,7 @@ impl Session {
             received_at_ms,
             direction: Direction::Rx,
             connection_id,
+            flags,
             payload: bytes,
         };
         self.rx_offset = self.rx_offset.saturating_add(chunk.payload.len() as u64);

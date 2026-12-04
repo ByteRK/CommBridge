@@ -391,6 +391,7 @@ function handleFrame(buffer: ArrayBuffer): void {
             roleIndex: frame.roleIndex,
             directionIndex: frame.directionIndex,
             connectionId: frame.connectionId,
+            flags: frame.flags,
             receivedAtMs: frame.receivedAtMs,
             lastReceivedAtMs: frame.receivedAtMs,
             format: format.value,

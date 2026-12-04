@@ -8,6 +8,8 @@ export interface DisplayBlock {
   roleIndex: number;
   directionIndex: number;
   connectionId: number;
+  /** 后端帧标志（`FRAME_FLAG_*`）：转发服务端 RX 是否真的写入串口。 */
+  flags: number;
   receivedAtMs: number;
   /** 本块最后一个数据片段的时间，用于判断是否属于同一段接收。 */
   lastReceivedAtMs: number;
@@ -50,6 +52,7 @@ export class DisplayBuffer {
         last.roleIndex === block.roleIndex &&
         last.directionIndex === block.directionIndex &&
         last.connectionId === block.connectionId &&
+        last.flags === block.flags &&
         last.format === block.format &&
         block.receivedAtMs >= last.lastReceivedAtMs &&
         block.receivedAtMs - last.lastReceivedAtMs <= MERGE_GAP_MS &&

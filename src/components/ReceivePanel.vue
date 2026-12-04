@@ -1,6 +1,10 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import type { DisplayBlock } from '../display/displayBuffer';
+import {
+  FRAME_FLAG_RX_FORWARDED,
+  FRAME_FLAG_RX_FORWARD_SERVER,
+} from '../display/binaryFrame';
 import type { ChannelState } from '../types/ipc';
 import { formatTimestamp } from '../utils/format';
 
@@ -276,6 +280,17 @@ function roleLabel(index: number): string {
   return index === 1 ? 'FORWARD' : 'PRIMARY';
 }
 
+/** 转发服务端每客户端 RX 的去向：写入串口 / 仅显示；其他数据不标注。 */
+function forwardState(block: DisplayBlock): 'forwarded' | 'only-display' | null {
+  if (block.directionIndex !== 0) {
+    return null;
+  }
+  if ((block.flags & FRAME_FLAG_RX_FORWARD_SERVER) === 0) {
+    return null;
+  }
+  return (block.flags & FRAME_FLAG_RX_FORWARDED) !== 0 ? 'forwarded' : 'only-display';
+}
+
 function blockClass(block: DisplayBlock): Record<string, boolean> {
   return {
     'dir-tx': block.directionIndex === 1,
@@ -330,6 +345,20 @@ function blockClass(block: DisplayBlock): Record<string, boolean> {
             <span class="role">{{ roleLabel(row.block.roleIndex) }}</span>
             <span v-if="row.block.connectionId > 0" class="conn">
               conn #{{ row.block.connectionId }}
+            </span>
+            <span
+              v-if="forwardState(row.block) === 'forwarded'"
+              class="forward-state is-forwarded"
+              v-tip="'该设备的数据已写入串口'"
+            >
+              → 串口
+            </span>
+            <span
+              v-else-if="forwardState(row.block) === 'only-display'"
+              class="forward-state is-only-display"
+              v-tip="'该设备未开启 RX：数据只显示，未写入串口'"
+            >
+              仅显示
             </span>
           </div>
           <pre class="block-data">{{ row.block.text }}</pre>
@@ -467,6 +496,26 @@ function blockClass(block: DisplayBlock): Record<string, boolean> {
 
 .conn {
   color: var(--color-text-muted);
+}
+
+/* 转发服务端 RX 标注：默认态弱化“已写入”，异常态强调“仅显示”。 */
+.forward-state {
+  padding: 0 4px;
+  border: 1px solid currentColor;
+  border-radius: var(--radius-xs);
+  font-size: var(--font-size-2xs);
+  line-height: 13px;
+  font-weight: 400;
+  white-space: nowrap;
+}
+
+.forward-state.is-forwarded {
+  color: var(--color-text-muted);
+}
+
+.forward-state.is-only-display {
+  color: var(--color-warning);
+  font-weight: 600;
 }
 
 .block-data {

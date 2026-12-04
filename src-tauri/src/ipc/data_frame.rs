@@ -8,6 +8,18 @@ use crate::types::{ChannelRole, Direction};
 
 const MAGIC: [u8; 4] = *b"CBRI";
 
+/// Entry flags (header bytes 10..12).
+///
+/// Set when this chunk was actually handed to the opposite leg. The UI uses it
+/// to annotate forwarding-server traffic: the RX switch is per client, so data
+/// from a client that is not the RX owner is displayed but never written to the
+/// serial port.
+pub const FRAME_FLAG_RX_FORWARDED: u16 = 1 << 0;
+/// Set when the chunk came from a forwarding-server client, where RX is
+/// exclusive and toggled per connection. Directed forwarding has no such
+/// per-client state, so it never sets this flag.
+pub const FRAME_FLAG_RX_FORWARD_SERVER: u16 = 1 << 1;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u16)]
 pub enum FrameKind {
@@ -22,6 +34,8 @@ pub struct DataFrame {
     pub kind: FrameKind,
     pub role: ChannelRole,
     pub direction: Direction,
+    /// `FRAME_FLAG_*` bits; zero for frames that carry no annotation.
+    pub flags: u16,
     pub seq: u64,
     pub received_at_ms: u64,
     pub connection_id: u32,
@@ -55,7 +69,7 @@ pub fn encode(frame: &DataFrame) -> Vec<u8> {
     output.extend_from_slice(&(frame.kind as u16).to_le_bytes());
     output.push(frame.role.as_u8());
     output.push(frame.direction.as_u8());
-    output.extend_from_slice(&0_u16.to_le_bytes());
+    output.extend_from_slice(&frame.flags.to_le_bytes());
     output.extend_from_slice(&frame.seq.to_le_bytes());
     output.extend_from_slice(&frame.received_at_ms.to_le_bytes());
     output.extend_from_slice(&frame.connection_id.to_le_bytes());
@@ -86,6 +100,7 @@ pub fn decode(bytes: &[u8]) -> Result<DataFrame, FrameError> {
     };
     let role = ChannelRole::from_u8(bytes[8]).ok_or(FrameError::BadRole(bytes[8]))?;
     let direction = Direction::from_u8(bytes[9]).ok_or(FrameError::BadDirection(bytes[9]))?;
+    let flags = u16::from_le_bytes([bytes[10], bytes[11]]);
     let seq = u64::from_le_bytes(bytes[12..20].try_into().map_err(|_| FrameError::TooShort)?);
     let received_at_ms =
         u64::from_le_bytes(bytes[20..28].try_into().map_err(|_| FrameError::TooShort)?);
@@ -101,6 +116,7 @@ pub fn decode(bytes: &[u8]) -> Result<DataFrame, FrameError> {
         kind,
         role,
         direction,
+        flags,
         seq,
         received_at_ms,
         connection_id,
@@ -118,6 +134,7 @@ mod tests {
             kind: FrameKind::Entry,
             role: ChannelRole::Primary,
             direction: Direction::Rx,
+            flags: 0,
             seq: 42,
             received_at_ms: 1_700_000_000_000,
             connection_id: 7,
@@ -131,6 +148,16 @@ mod tests {
         let bytes = encode(&frame);
         assert_eq!(bytes.len(), 36 + 5);
         assert_eq!(decode(&bytes), Ok(frame));
+    }
+
+    #[test]
+    fn round_trip_preserves_forward_annotations() {
+        let mut frame = sample();
+        frame.role = ChannelRole::Forward;
+        frame.flags = super::FRAME_FLAG_RX_FORWARD_SERVER | super::FRAME_FLAG_RX_FORWARDED;
+        let decoded = decode(&encode(&frame)).expect("frame should decode");
+        assert_eq!(decoded.flags, frame.flags);
+        assert_eq!(decoded, frame);
     }
 
     #[test]

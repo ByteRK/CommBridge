@@ -247,7 +247,7 @@ onMounted(() => {
               @click="selectScript(script.id)"
             >
               <span class="row-name">
-                {{ script.name }}
+                <span class="row-title">{{ script.name }}</span>
                 <span v-if="script.id === library.activeId" class="row-tag">当前</span>
               </span>
               <span class="row-meta">
@@ -267,7 +267,6 @@ onMounted(() => {
             ● 运行中{{ state.name ? `：${state.name}` : '' }}
           </span>
           <span v-else class="muted">未运行 · 当前脚本：{{ activeName }}</span>
-          <span class="muted">启停请用发送框的「启用」</span>
           <span class="spacer" />
           <button
             type="button"
@@ -348,13 +347,19 @@ onMounted(() => {
   display: grid;
   grid-template-columns: 220px minmax(0, 1fr);
   gap: var(--space-3);
-  min-height: 420px;
+  /* 窗口最小 1024×640 时也要完整显示：管理器高度固定，
+     列表与编辑器各自在内部滚动，不再把弹窗撑高。 */
+  height: min(560px, calc(100vh - 168px));
+  min-height: 320px;
 }
 
 .script-list {
   display: flex;
   flex-direction: column;
   min-width: 0;
+  /* 列表在弹窗内独立滚动：内容再多也不把弹窗撑高、遮住底部“当前”标签。 */
+  min-height: 0;
+  overflow: hidden;
   border-right: 1px solid var(--color-border);
   padding-right: var(--space-2);
 }
@@ -371,11 +376,13 @@ onMounted(() => {
 .script-list ul {
   list-style: none;
   display: flex;
+  flex: 1 1 auto;
   flex-direction: column;
   gap: 2px;
+  min-height: 0;
   margin: 0;
   padding: 0;
-  overflow: auto;
+  overflow-y: auto;
 }
 
 .script-row {
@@ -401,19 +408,27 @@ onMounted(() => {
 }
 
 .row-name {
-  overflow: hidden;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
   font-size: var(--font-size-caption);
+}
+
+.row-title {
+  overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .row-tag {
-  margin-left: 4px;
+  flex: none;
   padding: 0 4px;
   border: 1px solid var(--color-accent);
   border-radius: var(--radius-xs);
   color: var(--color-accent);
   font-size: var(--font-size-2xs);
+  line-height: 14px;
 }
 
 .row-meta {
@@ -433,6 +448,7 @@ onMounted(() => {
   flex-direction: column;
   gap: var(--space-2);
   min-width: 0;
+  min-height: 0;
 }
 
 .editor-head {
@@ -469,7 +485,8 @@ onMounted(() => {
 
 .editor-area {
   width: 100%;
-  min-height: 300px;
+  flex: 1 1 auto;
+  min-height: 160px;
   padding: var(--space-2);
   border: 1px solid var(--color-border);
   border-radius: var(--radius-sm);

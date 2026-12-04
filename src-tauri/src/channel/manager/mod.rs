@@ -40,6 +40,8 @@ use crate::types::{now_ms, ChannelRole, ChannelState, ConnectionId, Direction, D
 struct PendingRx {
     role: ChannelRole,
     connection_id: ConnectionId,
+    /// Display annotation bits (`FRAME_FLAG_*`) captured with this burst.
+    flags: u16,
     /// Timestamp reported for the first chunk of the burst.
     received_at_ms: u64,
     /// Arrival time of the most recent chunk (drives the idle debounce).
@@ -366,6 +368,7 @@ impl ChannelManager {
             kind: FrameKind::Entry,
             role,
             direction: Direction::Tx,
+            flags: 0,
             seq,
             received_at_ms: sent_at,
             connection_id,
@@ -674,6 +677,7 @@ impl ChannelManager {
             kind: FrameKind::Entry,
             role,
             direction: Direction::Tx,
+            flags: 0,
             seq,
             received_at_ms: sent_at,
             connection_id,
