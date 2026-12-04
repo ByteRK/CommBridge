@@ -15,6 +15,9 @@ import type {
   LocalAddress,
   LogOptions,
   LogState,
+  ScriptDetail,
+  ScriptLibrary,
+  ScriptState,
   SendDataRequest,
   SendResult,
   SerialPortInfo,
@@ -114,6 +117,47 @@ export async function setAutoAllowForwardRx(enabled: boolean): Promise<void> {
   await invoke('set_auto_allow_forward_rx', { enabled });
 }
 
+export async function scriptLibrary(): Promise<ScriptLibrary> {
+  return invoke<ScriptLibrary>('script_library');
+}
+
+export async function scriptDetail(id: string): Promise<ScriptDetail> {
+  return invoke<ScriptDetail>('script_detail', { id });
+}
+
+export async function saveScript(request: {
+  id: string;
+  name: string;
+  source: string;
+  intervalMs: number;
+}): Promise<ScriptDetail> {
+  return invoke<ScriptDetail>('save_script', { request });
+}
+
+export async function createScript(request: {
+  name: string;
+  source: string;
+  intervalMs: number;
+}): Promise<ScriptDetail> {
+  return invoke<ScriptDetail>('create_script', { request });
+}
+
+export async function deleteScript(id: string): Promise<ScriptLibrary> {
+  return invoke<ScriptLibrary>('delete_script', { id });
+}
+
+export async function setActiveScript(id: string): Promise<ScriptLibrary> {
+  return invoke<ScriptLibrary>('set_active_script', { id });
+}
+
+export async function setScriptEnabled(enabled: boolean): Promise<ScriptLibrary> {
+  return invoke<ScriptLibrary>('set_script_enabled', { enabled });
+}
+
+export async function scriptState(): Promise<ScriptState> {
+  return invoke<ScriptState>('script_state');
+}
+
 export async function loadConfig(): Promise<ConfigView> {
   return invoke<ConfigView>('load_config');
 }
@@ -142,4 +186,10 @@ export function onAppNotice(handler: (payload: AppNoticeEvent) => void): Promise
 
 export function onLogStateChanged(handler: (payload: LogState) => void): Promise<UnlistenFn> {
   return listen<LogState>('log_state_changed', (event) => handler(event.payload));
+}
+
+export function onScriptStateChanged(
+  handler: (payload: ScriptState) => void,
+): Promise<UnlistenFn> {
+  return listen<ScriptState>('script_state_changed', (event) => handler(event.payload));
 }

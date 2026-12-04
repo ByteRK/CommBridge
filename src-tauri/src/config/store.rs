@@ -47,13 +47,14 @@ impl ConfigStore {
             None
         };
 
-        let config = match load_config(&path, is_enabled) {
+        let mut config = match load_config(&path, is_enabled) {
             Ok(config) => config,
             Err(load_error) => {
                 error = Some(load_error);
                 AppConfig::default()
             }
         };
+        config.script.normalize();
 
         Self {
             path,
@@ -79,6 +80,19 @@ impl ConfigStore {
         }
     }
 
+    /// `<data>/scripts`, next to the configuration file.
+    pub fn scripts_dir(&self) -> PathBuf {
+        self.path
+            .parent()
+            .unwrap_or_else(|| Path::new("."))
+            .join("scripts")
+    }
+
+    /// Source file for a library entry, e.g. `<data>/scripts/main.rhai`.
+    pub fn script_file(&self, id: &str) -> PathBuf {
+        self.scripts_dir().join(format!("{id}.rhai"))
+    }
+
     pub fn save(&self, mut config: AppConfig) -> Result<(), AppError> {
         let mut state = match self.state.lock() {
             Ok(state) => state,
@@ -93,6 +107,7 @@ impl ConfigStore {
                     .unwrap_or_else(|| "配置目录不可写".to_string()),
             ));
         }
+        config.script.normalize();
         config.schema_version = 1;
         let serialized = serde_json::to_string_pretty(&config).map_err(|error| {
             AppError::new(ErrorCode::InvalidConfig, format!("配置序列化失败: {error}"))
@@ -154,7 +169,9 @@ mod tests {
     use tempfile::TempDir;
 
     use super::ConfigStore;
-    use crate::config::model::{AppConfig, CommandGroup, CommandItem, LogConfig, Theme, UiConfig};
+    use crate::config::model::{
+        AppConfig, CommandGroup, CommandItem, LogConfig, ScriptConfig, ScriptMeta, Theme, UiConfig,
+    };
     use crate::transport::config::{
         ForwardConfig, SerialConfig, StopBits, TcpServerConfig, TransportConfig,
     };
@@ -202,6 +219,16 @@ mod tests {
                     note: "回显测试".to_string(),
                 }],
             }],
+            script: ScriptConfig {
+                enabled: true,
+                active_id: "main".to_string(),
+                scripts: vec![ScriptMeta {
+                    id: "main".to_string(),
+                    name: "默认脚本".to_string(),
+                    interval_ms: 2500,
+                }],
+                legacy_interval_ms: 0,
+            },
         }
     }
 
@@ -242,6 +269,7 @@ mod tests {
         );
         assert_eq!(view.config.ui.theme, Theme::Light);
         assert_eq!(view.config.commands, sample_config().commands);
+        assert_eq!(view.config.script, sample_config().script);
     }
 
     #[test]
@@ -261,6 +289,29 @@ mod tests {
         assert!(view.config.commands.is_empty());
         // "自动放行 RX" defaults to on for configs written before it existed.
         assert!(view.config.ui.auto_allow_forward_rx);
+        // Scripts are opt-in: old configs start with them disabled.
+        assert!(!view.config.script.enabled);
+        assert_eq!(view.config.script.active_id, "main");
+        assert_eq!(view.config.script.scripts.len(), 1);
+        assert_eq!(view.config.script.scripts[0].interval_ms, 1000);
+    }
+
+    #[test]
+    fn legacy_single_script_interval_migrates_to_library() {
+        let directory = test_dir();
+        std::fs::write(
+            directory.path().join("commbridge.config.json"),
+            br#"{"schemaVersion":1,"script":{"enabled":true,"intervalMs":2500}}"#,
+        )
+        .expect("write legacy script config");
+        let store = ConfigStore::new(directory.path());
+        let view = store.view();
+        assert!(view.error.is_none());
+        assert!(view.config.script.enabled);
+        assert_eq!(view.config.script.active_id, "main");
+        assert_eq!(view.config.script.scripts.len(), 1);
+        assert_eq!(view.config.script.scripts[0].id, "main");
+        assert_eq!(view.config.script.scripts[0].interval_ms, 2500);
     }
 
     #[test]

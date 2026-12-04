@@ -9,6 +9,7 @@
 //!   cargo run --release -- tcp-throughput  --exe ... --clients 8 --seconds 30
 //!   cargo run --release -- ws-limit        --exe ...
 //!   cargo run --release -- serial          --exe ... --port COM4 --peer COM5 --baud 115200
+//!   cargo run --release -- script-reply    --exe ...
 //!   cargo run --release -- reconnect       --exe ... --cycles 6
 //!   cargo run --release -- soak            --exe ... --minutes 32 --csv soak.csv
 
@@ -23,7 +24,7 @@ use std::time::{Duration, Instant};
 
 use futures_util::SinkExt;
 use serde_json::{json, Value};
-use tokio::io::AsyncWriteExt;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::time::{sleep, timeout};
 
@@ -84,6 +85,7 @@ async fn run() -> Result<()> {
         "tcp-throughput" => tcp_throughput(&exe, &args).await,
         "ws-limit" => ws_limit(&exe, &args).await,
         "serial" => serial_scenario(&exe, &args).await,
+        "script-reply" => script_reply(&exe, &args).await,
         "reconnect" => reconnect(&exe, &args).await,
         "soak" => soak(&exe, &args).await,
         other => Err(format!("unknown scenario: {other}").into()),
@@ -99,6 +101,116 @@ fn sample_row(app: &App) -> Value {
         }),
         None => json!({ "mem_mb": null, "private_mb": null, "handles": null }),
     }
+}
+
+/// End-to-end smoke test for the Rhai send script: open a TCP server, install a
+/// script that replies to a matching RX prefix, and verify the reply reaches a
+/// real socket through the normal channel pipeline.
+async fn script_reply(exe: &PathBuf, args: &[String]) -> Result<()> {
+    let port: u16 = number(args, "--port", 41555);
+    let mut app = App::launch(exe, 9331).await?;
+    let source = r#"
+        fn on_rx(conn_id, data) {
+            if match_prefix(data, "01 03") {
+                send_hex("41 42");
+            }
+        }
+    "#;
+    let saved = app
+        .invoke(
+            "save_script",
+            json!({ "request": { "id": "main", "name": "冒烟脚本", "source": source, "intervalMs": 0 } }),
+        )
+        .await?;
+    if saved["name"].as_str() != Some("冒烟脚本") {
+        return Err(format!("save_script did not return the saved script: {saved}").into());
+    }
+    let library = app
+        .invoke("set_script_enabled", json!({ "enabled": true }))
+        .await?;
+    if library["enabled"].as_bool() != Some(true) {
+        return Err(format!("set_script_enabled failed: {library}").into());
+    }
+    let loaded = app
+        .invoke("script_detail", json!({ "id": "main" }))
+        .await?;
+    if !loaded["source"]
+        .as_str()
+        .unwrap_or_default()
+        .contains("match_prefix")
+    {
+        return Err(format!("script_detail did not return the saved source: {loaded}").into());
+    }
+    app.open_channel(json!({
+        "kind": "tcpServer",
+        "bindAddress": "127.0.0.1",
+        "listenPort": port,
+    }))
+    .await?;
+    sleep(Duration::from_millis(300)).await;
+    let state = app.invoke("script_state", json!({})).await?;
+    if state["running"].as_bool() != Some(true) {
+        return Err(format!("script did not start: {state}").into());
+    }
+    sleep(Duration::from_millis(300)).await;
+
+    let mut client = TcpStream::connect(("127.0.0.1", port)).await?;
+    client.write_all(&[0x01, 0x03]).await?;
+    let mut buffer = [0_u8; 8];
+    let count = timeout(Duration::from_secs(3), client.read(&mut buffer)).await??;
+    if &buffer[..count] != [0x41, 0x42] {
+        return Err(format!(
+            "script reply mismatch: {count} bytes {:02X?}",
+            &buffer[..count]
+        )
+        .into());
+    }
+
+    app.close_channel().await?;
+    sleep(Duration::from_millis(100)).await;
+    let stopped = app.invoke("script_state", json!({})).await?;
+    if stopped["running"].as_bool() == Some(true) {
+        return Err(format!("script still running after close: {stopped}").into());
+    }
+
+    // Exercise the management commands: create, switch, delete.
+    let created = app
+        .invoke(
+            "create_script",
+            json!({ "request": { "name": "冒烟副本", "source": "", "intervalMs": 1000 } }),
+        )
+        .await?;
+    let created_id = created["id"]
+        .as_str()
+        .ok_or("create_script did not return an id")?
+        .to_string();
+    let mut managed = app.invoke("script_library", json!({})).await?;
+    if managed["scripts"].as_array().map(|list| list.len()).unwrap_or(0) < 2 {
+        return Err(format!("create_script did not add a library entry: {managed}").into());
+    }
+    app.invoke("set_active_script", json!({ "id": created_id }))
+        .await?;
+    let after_delete = app
+        .invoke("delete_script", json!({ "id": created_id }))
+        .await?;
+    if !after_delete["scripts"]
+        .as_array()
+        .map(|list| list.iter().all(|script| script["id"].as_str() != Some(created_id.as_str())))
+        .unwrap_or(false)
+    {
+        return Err(format!("delete_script did not remove the entry: {after_delete}").into());
+    }
+    managed = app.invoke("script_library", json!({})).await?;
+
+    let disabled = app
+        .invoke("set_script_enabled", json!({ "enabled": false }))
+        .await?;
+    if disabled["enabled"].as_bool() != Some(false) {
+        return Err(format!("set_script_enabled(false) failed: {disabled}").into());
+    }
+    app.kill()?;
+    emit(json!({ "scenario": "script-reply", "reply_hex": "41 42", "library": managed }));
+    Ok(())
 }
 
 /// Raises the connection count in steps and checks every socket is actually

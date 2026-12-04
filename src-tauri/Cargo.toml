@@ -31,6 +31,7 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 chrono = { version = "0.4", features = ["clock"] }
 tauri-plugin-dialog = "2"
 local-ip-address = "0.6"
+rhai = { version = "1.27.0", default-features = false, features = ["std", "no_float", "no_time", "no_module"] }
 
 [dev-dependencies]
 tempfile = "3"

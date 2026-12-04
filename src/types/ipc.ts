@@ -206,6 +206,32 @@ export interface LogConfig {
   timestampFormat: string;
 }
 
+/** 脚本库条目；源码在 data/scripts/<id>.rhai。 */
+export interface ScriptMeta {
+  id: string;
+  name: string;
+  intervalMs: number;
+}
+
+export interface ScriptLibrary {
+  activeId: string;
+  enabled: boolean;
+  scripts: ScriptMeta[];
+}
+
+export interface ScriptDetail {
+  id: string;
+  name: string;
+  source: string;
+  intervalMs: number;
+}
+
+export interface ScriptState {
+  running: boolean;
+  name: string | null;
+  error: string | null;
+}
+
 export interface LogOptions {
   isTimestampEnabled: boolean;
   timestampFormat: string;
@@ -245,6 +271,8 @@ export interface AppConfig {
   ui: UiConfig;
   /** 常用指令（替代原发送历史）。旧配置缺失时按空列表处理。 */
   commands: CommandGroup[];
+  /** 脚本库元数据；源码按 id 存放。 */
+  script: ScriptLibrary;
 }
 
 export interface ConfigView {

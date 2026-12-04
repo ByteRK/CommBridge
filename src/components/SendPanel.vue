@@ -6,6 +6,7 @@ import type {
   ConnectionInfo,
   DisplayFormat,
   LineEnding,
+  ScriptMeta,
   SendTarget,
 } from '../types/ipc';
 import { formatLabel } from '../utils/format';
@@ -25,6 +26,13 @@ const props = defineProps<{
   info: string;
   autoSendEnabled: boolean;
   autoSendIntervalMs: number;
+  scripts: ScriptMeta[];
+  activeScriptId: string;
+  scriptEnabled: boolean;
+  scriptRunning: boolean;
+  scriptName: string | null;
+  /** 转发模式下脚本不可用。 */
+  scriptAvailable: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -34,6 +42,9 @@ const emit = defineEmits<{
   (event: 'send'): void;
   (event: 'auto-send-toggle', enabled: boolean): void;
   (event: 'auto-send-interval-change', intervalMs: number): void;
+  (event: 'script-manage'): void;
+  (event: 'script-change', id: string): void;
+  (event: 'script-enabled-change', enabled: boolean): void;
 }>();
 
 const textareaRef = ref<HTMLTextAreaElement | null>(null);
@@ -66,6 +77,18 @@ const targetOptions = computed<SelectOption<string>[]>(() => {
 });
 
 const placeholder = '输入发送内容';
+
+const scriptOptions = computed<SelectOption<string>[]>(() => {
+  const options = props.scripts.map((script) => ({
+    value: script.id,
+    label: script.name,
+  }));
+  const current = props.activeScriptId;
+  if (current !== '' && !options.some((option) => option.value === current)) {
+    options.push({ value: current, label: current });
+  }
+  return options;
+});
 
 /** HEX 模式下实时规范化：大写 + 每字节空格，并尽量保持光标位置。 */
 function applyHexDraft(value: string, caret: number): void {
@@ -124,6 +147,16 @@ function handleAutoSendInterval(event: Event): void {
   }
 }
 
+function handleScriptChange(value: string): void {
+  if (value !== '') {
+    emit('script-change', value);
+  }
+}
+
+function handleScriptEnabledToggle(event: Event): void {
+  emit('script-enabled-change', (event.target as HTMLInputElement).checked);
+}
+
 function requestSend(): void {
   if (props.isSending || !props.isOpen) {
     return;
@@ -146,6 +179,10 @@ watch(
   <section class="send-panel">
     <div class="panel-head send-head">
       <h3>发送</h3>
+      <span v-if="error" class="head-status error" v-tip="error">{{ error }}</span>
+      <span v-else-if="info" class="head-status info" v-tip="info">{{ info }}</span>
+      <span v-else-if="!isOpen" class="head-status muted">通道未打开</span>
+      <span v-else class="head-status" />
       <span class="send-meta">
         <label class="option">
           行尾
@@ -189,33 +226,78 @@ watch(
     />
 
     <div class="send-footer">
-      <label class="auto-send" v-tip="'按固定间隔自动发送当前内容，关闭通道时自动停止'">
+      <span class="script-group">
+          <button
+            type="button"
+            class="ghost small script-button"
+            :class="{ active: scriptEnabled }"
+            :disabled="!scriptAvailable"
+            v-tip="
+              scriptAvailable
+                ? '管理脚本库：新建、编辑、删除、启用与切换当前脚本'
+                : '转发模式下脚本不启用，请先关闭串口转发'
+            "
+            @click="emit('script-manage')"
+          >
+            脚本
+          </button>
+          <AppSelect
+            class="script-select"
+            compact
+            :model-value="activeScriptId"
+            :options="scriptOptions"
+            :disabled="!scriptAvailable || scripts.length === 0"
+            aria-label="当前脚本"
+            @update:model-value="handleScriptChange"
+          />
+          <label
+            class="script-enable"
+            v-tip="scriptAvailable ? '启用或停止当前脚本（主界面直接启停）' : '转发模式下脚本不启用'"
+          >
+            <input
+              type="checkbox"
+              :checked="scriptEnabled"
+              :disabled="!scriptAvailable || scripts.length === 0"
+              aria-label="启用脚本"
+              @change="handleScriptEnabledToggle"
+            />
+            启用
+          </label>
+          <span
+            v-if="scriptRunning"
+            class="script-running"
+            v-tip="`脚本正在运行${scriptName ? `：${scriptName}` : ''}`"
+          >
+            ● 运行中
+          </span>
+        </span>
+
+        <span class="footer-sep" aria-hidden="true" />
+
+        <label class="auto-send" v-tip="'按固定间隔自动发送当前内容，关闭通道时自动停止'">
+          <input
+            type="checkbox"
+            :checked="autoSendEnabled"
+            aria-label="自动定时发送"
+            @change="handleAutoSendToggle"
+          />
+          定时
+        </label>
         <input
-          type="checkbox"
-          :checked="autoSendEnabled"
-          aria-label="自动定时发送"
-          @change="handleAutoSendToggle"
+          class="interval-input"
+          type="number"
+          min="100"
+          step="100"
+          :value="autoSendIntervalMs"
+          :disabled="!autoSendEnabled"
+          aria-label="定时发送间隔（毫秒）"
+          @change="handleAutoSendInterval"
         />
-        定时
-      </label>
-      <input
-        class="interval-input"
-        type="number"
-        min="100"
-        step="100"
-        :value="autoSendIntervalMs"
-        :disabled="!autoSendEnabled"
-        aria-label="定时发送间隔（毫秒）"
-        @change="handleAutoSendInterval"
-      />
-      <span class="interval-unit">ms</span>
-      <span v-if="error" class="error submit-status" v-tip="error">{{ error }}</span>
-      <span v-else-if="info" class="send-info submit-status" v-tip="info">{{ info }}</span>
-      <span v-else-if="!isOpen" class="muted submit-status">通道未打开</span>
-      <span v-else class="spacer" />
-      <button class="primary send-button" :disabled="isSending || !isOpen" @click="requestSend">
-        {{ isSending ? '发送中…' : '发送（Ctrl+Enter）' }}
-      </button>
+        <span class="interval-unit">ms</span>
+        <span class="spacer" />
+        <button class="primary send-button" :disabled="isSending || !isOpen" @click="requestSend">
+          {{ isSending ? '发送中…' : '发送（Ctrl+Enter）' }}
+        </button>
     </div>
   </section>
 </template>
@@ -223,7 +305,7 @@ watch(
 <style scoped>
 .send-panel {
   display: flex;
-  flex: 0 0 196px;
+  flex: 0 0 200px;
   flex-direction: column;
   min-height: 0;
   border-top: 1px solid var(--color-border);
@@ -235,9 +317,30 @@ watch(
   border-bottom: 1px solid var(--color-border);
 }
 
+.head-status {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  font-size: var(--font-size-small);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.head-status.error {
+  color: var(--color-danger);
+}
+
+.head-status.info {
+  color: var(--color-success);
+}
+
+.head-status.muted {
+  color: var(--color-text-muted);
+}
+
 .send-meta {
   display: flex;
-  flex: 1;
+  flex: none;
   align-items: center;
   justify-content: flex-end;
   gap: var(--space-2);
@@ -268,6 +371,13 @@ watch(
   border-top: 1px solid var(--color-border);
 }
 
+.footer-sep {
+  flex: none;
+  width: 1px;
+  height: 14px;
+  background: var(--color-border);
+}
+
 .format-tag {
   flex: none;
 }
@@ -296,6 +406,33 @@ watch(
   min-width: 0;
 }
 
+.script-group {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+}
+
+.script-select {
+  width: 92px;
+}
+
+.script-running {
+  color: var(--color-success);
+  font-size: var(--font-size-small);
+  white-space: nowrap;
+}
+
+.script-enable {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 3px;
+  color: var(--color-text-muted);
+  font-size: var(--font-size-small);
+  white-space: nowrap;
+}
+
 .auto-send {
   display: inline-flex;
   flex: none;
@@ -319,19 +456,6 @@ watch(
   margin-left: -2px;
   color: var(--color-text-muted);
   font-size: var(--font-size-2xs);
-}
-
-.submit-status {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.send-info {
-  color: var(--color-success);
-  font-size: var(--font-size-small);
 }
 
 .send-button {

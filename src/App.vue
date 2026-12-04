@@ -11,6 +11,7 @@ import ConnectionList from './components/ConnectionList.vue';
 import ForwardPanel from './components/ForwardPanel.vue';
 import LogSettingsDialog from './components/LogSettingsDialog.vue';
 import ReceivePanel from './components/ReceivePanel.vue';
+import ScriptManagerDialog from './components/ScriptManagerDialog.vue';
 import SendPanel from './components/SendPanel.vue';
 import StatusBar from './components/StatusBar.vue';
 import TitleBar from './components/TitleBar.vue';
@@ -60,16 +61,21 @@ import {
   onChannelStateChanged,
   onConnectionListChanged,
   onLogStateChanged,
+  onScriptStateChanged,
   onStatsUpdated,
   openChannel,
   pickLogDirectory,
   saveConfig,
+  scriptLibrary as fetchScriptLibrary,
+  scriptState as fetchScriptState,
   sendData,
+  setActiveScript,
   setAutoAllowForwardRx,
   setBufferLimit,
   setDisplayFormat,
   setForwardDirection,
   setLogOptions,
+  setScriptEnabled,
   startLog,
   stopLog,
 } from './services/tauri/channelService';
@@ -90,6 +96,8 @@ import type {
   LineEnding,
   LocalAddress,
   LogState,
+  ScriptLibrary,
+  ScriptState,
   SerialPortInfo,
   SendTarget,
   Theme,
@@ -179,6 +187,11 @@ const bufferLimitMiB = ref(4);
 const bufferLimitError = ref('');
 const bufferDialogVisible = ref(false);
 const logDialogVisible = ref(false);
+
+// 脚本库：当前脚本、启用状态与运行状态。
+const scriptLibrary = ref<ScriptLibrary>({ activeId: '', enabled: false, scripts: [] });
+const scriptState = ref<ScriptState>({ running: false, name: null, error: null });
+const scriptManagerVisible = ref(false);
 
 const serialPorts = ref<SerialPortInfo[]>([]);
 const localAddresses = ref<LocalAddress[]>([]);
@@ -446,6 +459,11 @@ function buildAppConfig(): AppConfig {
       name: group.name,
       items: group.items.map((item) => ({ ...item })),
     })),
+    script: {
+      enabled: scriptLibrary.value.enabled,
+      activeId: scriptLibrary.value.activeId,
+      scripts: scriptLibrary.value.scripts.map((script) => ({ ...script })),
+    },
   };
 }
 
@@ -485,6 +503,11 @@ function applyConfig(config: AppConfig): void {
   useSystemTitleBar.value = config.ui.useSystemTitleBar;
   void syncSystemTitleBar(useSystemTitleBar.value);
   autoAllowForwardRx.value = config.ui.autoAllowForwardRx;
+  scriptLibrary.value = {
+    enabled: config.script.enabled,
+    activeId: config.script.activeId,
+    scripts: config.script.scripts ?? [],
+  };
   bufferLimitMiB.value = config.ui.bufferLimitBytes / MIB_BYTES;
   const widths = config.ui.columnWidthsPx;
   columnWidths.value = [clampLeftColumn(widths[0]), clampRightColumn(widths[1])];
@@ -777,6 +800,69 @@ async function handleForwardRxChange(connectionId: number, enabled: boolean): Pr
   } catch (error) {
     noticeMessage.value = describeError(error);
   }
+}
+
+// ---------------------------------------------------------------------------
+// Rhai 发送脚本（仅非转发模式）
+// ---------------------------------------------------------------------------
+
+function applyScriptLibrary(library: ScriptLibrary): void {
+  scriptLibrary.value = {
+    enabled: library.enabled,
+    activeId: library.activeId,
+    scripts: library.scripts ?? [],
+  };
+}
+
+async function refreshScriptState(): Promise<void> {
+  try {
+    scriptState.value = await fetchScriptState();
+  } catch {
+    // 状态查询失败不打断界面，事件会继续更新。
+  }
+}
+
+/** 启动时加载脚本库，并把启用状态/当前脚本同步给后端。 */
+async function loadScriptState(): Promise<void> {
+  try {
+    const library = await fetchScriptLibrary();
+    applyScriptLibrary(library);
+    // Pushing enabled state also validates the active source and starts the
+    // script if a channel is already open (normally it is not yet).
+    applyScriptLibrary(await setScriptEnabled(library.enabled));
+    await refreshScriptState();
+  } catch (error) {
+    noticeMessage.value = describeError(error);
+  }
+}
+
+async function handleScriptChange(id: string): Promise<void> {
+  try {
+    applyScriptLibrary(await setActiveScript(id));
+    await refreshScriptState();
+  } catch (error) {
+    applyScriptLibrary(scriptLibrary.value);
+    noticeMessage.value = describeError(error);
+  }
+}
+
+async function handleScriptEnabledChange(enabled: boolean): Promise<void> {
+  try {
+    applyScriptLibrary(await setScriptEnabled(enabled));
+    await refreshScriptState();
+  } catch (error) {
+    applyScriptLibrary(scriptLibrary.value);
+    noticeMessage.value = describeError(error);
+  }
+}
+
+function openScriptManager(): void {
+  scriptManagerVisible.value = true;
+}
+
+function handleScriptLibraryChange(library: ScriptLibrary): void {
+  applyScriptLibrary(library);
+  void refreshScriptState();
 }
 
 // ---------------------------------------------------------------------------
@@ -1346,6 +1432,12 @@ async function registerEvents(): Promise<void> {
         logError.value = '';
       }
     }),
+    await onScriptStateChanged((payload) => {
+      scriptState.value = payload;
+      if (payload.error) {
+        noticeMessage.value = payload.error;
+      }
+    }),
   );
 }
 
@@ -1381,6 +1473,7 @@ onMounted(async () => {
   }
   configReady = true;
   await syncAutoAllowForwardRx();
+  await loadScriptState();
   await syncLogOptionsToBackend();
   await syncBufferLimitToBackend();
   try {
@@ -1573,12 +1666,21 @@ onUnmounted(() => {
           :info="sendInfo"
           :auto-send-enabled="autoSendEnabled"
           :auto-send-interval-ms="autoSendIntervalMs"
+          :scripts="scriptLibrary.scripts"
+          :active-script-id="scriptLibrary.activeId"
+          :script-enabled="scriptLibrary.enabled"
+          :script-running="scriptState.running"
+          :script-name="scriptState.name"
+          :script-available="forwardMode === 'off'"
           @content-change="handleContentChange"
           @line-ending-change="lineEnding = $event"
           @target-change="handleTargetChange"
           @send="handleSend"
           @auto-send-toggle="handleAutoSendToggle"
           @auto-send-interval-change="handleAutoSendIntervalChange"
+          @script-manage="openScriptManager"
+          @script-change="handleScriptChange"
+          @script-enabled-change="handleScriptEnabledChange"
         />
       </section>
 
@@ -1664,6 +1766,8 @@ onUnmounted(() => {
       :config-path="configPath"
       :forward-active="forwardActive"
       :forward-state="forwardState"
+      :script-running="scriptState.running"
+      :script-name="scriptState.name"
       :log-state="logState"
       @open-buffer-settings="openBufferDialog"
       @open-log-settings="openLogDialog"
@@ -1703,6 +1807,14 @@ onUnmounted(() => {
       @pick-directory="handlePickLogDirectory"
       @timestamp-toggle="handleLogTimestampToggle"
       @format-change="handleLogFormatInput"
+    />
+
+    <ScriptManagerDialog
+      v-if="scriptManagerVisible"
+      :library="scriptLibrary"
+      :state="scriptState"
+      @close="scriptManagerVisible = false"
+      @library-change="handleScriptLibraryChange"
     />
   </div>
 </template>
