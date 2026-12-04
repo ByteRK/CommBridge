@@ -126,6 +126,7 @@ pub trait Transport: Send {
 ## 7. 前端
 
 - `App.vue` 持有页面状态（通道配置、列宽、主题、日志选项），把数据帧写入 `DisplayBuffer` 后按可视行虚拟滚动渲染。
+- 脚本编辑区用 CodeMirror 6 做 Rhai 词法高亮，编辑停顿后调用 `validate_script`，复用后端 Rhai 编译器返回 1-based 行/列错误。
 - 高频数据用 `Channel<ArrayBuffer>` + 自研二进制帧，避免 JSON 序列化开销；只有状态、统计、连接列表走 JSON 事件。
 - 样式集中在 `src/styles/tokens.css` 的设计变量里，主题切换只改变量。
 

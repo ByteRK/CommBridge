@@ -17,10 +17,25 @@
   --color-danger: #e57373;
   --color-hex: #ce9178;
   --color-timestamp: #6a9955;
+  /* Rhai 脚本编辑器语法高亮（深色）。 */
+  --color-syntax-keyword: #c586c0;
+  --color-syntax-bool: #569cd6;
+  --color-syntax-number: #b5cea8;
+  --color-syntax-string: #ce9178;
+  --color-syntax-comment: #6a9955;
+  --color-syntax-operator: #d4d4d4;
+  --color-syntax-punctuation: #b0b0b0;
+  --color-syntax-variable: #9cdcfe;
+  --color-syntax-function: #dcdcaa;
+  --color-syntax-builtin: #4ec9b0;
+  --color-syntax-type: #4ec9b0;
+  --color-syntax-invalid: #f14c4c;
   /* 发送方向（TX）使用强调色弱化版；接收（RX）使用中性主文本色。 */
   --color-tx: #8ab8e6;
   --color-tx-row: rgba(74, 158, 255, 0.07);
   --color-rx-row: transparent;
+  /* 脚本编辑器当前行底色（比选中态更弱）。 */
+  --color-editor-active-line: rgba(74, 158, 255, 0.06);
   /* 抽屉遮罩：深色主题更暗，浅色主题降低不透明度保证可读。 */
   --color-mask: rgba(0, 0, 0, 0.45);
   --font-ui: "Segoe UI", "SF Pro Text", system-ui, sans-serif;
@@ -63,12 +78,26 @@
   --color-danger: #c62828;
   --color-hex: #a4522d;
   --color-timestamp: #3f7a3f;
+  /* Rhai 脚本编辑器语法高亮（浅色）。 */
+  --color-syntax-keyword: #af00db;
+  --color-syntax-bool: #0000ff;
+  --color-syntax-number: #098658;
+  --color-syntax-string: #a31515;
+  --color-syntax-comment: #008000;
+  --color-syntax-operator: #333333;
+  --color-syntax-punctuation: #444444;
+  --color-syntax-variable: #001080;
+  --color-syntax-function: #795e26;
+  --color-syntax-builtin: #267f99;
+  --color-syntax-type: #267f99;
+  --color-syntax-invalid: #cd3131;
   --color-accent-weak: #2f6fb5;
   --color-accent-soft: rgba(47, 111, 181, 0.14);
   --shadow-popover: 0 10px 28px rgba(0, 0, 0, 0.18), 0 2px 6px rgba(0, 0, 0, 0.1);
   --color-tx: #2f6fb5;
   --color-tx-row: rgba(47, 111, 181, 0.07);
   --color-mask: rgba(0, 0, 0, 0.32);
+  --color-editor-active-line: rgba(47, 111, 181, 0.06);
 }
 
 * {

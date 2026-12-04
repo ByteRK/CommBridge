@@ -205,6 +205,17 @@ pub fn script_detail(state: State<'_, AppState>, id: String) -> Result<ScriptDet
     detail(&state, meta)
 }
 
+/// Syntax check for the script editor. Returns the first error (with 1-based
+/// line/column) or `None` when the source compiles. Runs off the async threads
+/// because Rhai compilation is CPU work.
+#[tauri::command]
+pub async fn validate_script(source: String) -> Result<Option<script::ScriptDiagnostic>, AppError> {
+    tokio::task::spawn_blocking(move || script::diagnose(&source))
+        .await
+        .map_err(|error| AppError::internal(format!("脚本检查任务失败: {error}")))?
+        .map_err(|message| AppError::new(ErrorCode::InvalidConfig, message))
+}
+
 #[tauri::command]
 pub async fn save_script(
     state: State<'_, AppState>,

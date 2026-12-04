@@ -226,6 +226,13 @@ export interface ScriptDetail {
   intervalMs: number;
 }
 
+/** 脚本语法检查结果：1-based 行/列，指向第一个语法错误。 */
+export interface ScriptDiagnostic {
+  line: number;
+  column: number;
+  message: string;
+}
+
 export interface ScriptState {
   running: boolean;
   name: string | null;

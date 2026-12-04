@@ -16,6 +16,7 @@ import type {
   LogOptions,
   LogState,
   ScriptDetail,
+  ScriptDiagnostic,
   ScriptLibrary,
   ScriptState,
   SendDataRequest,
@@ -123,6 +124,11 @@ export async function scriptLibrary(): Promise<ScriptLibrary> {
 
 export async function scriptDetail(id: string): Promise<ScriptDetail> {
   return invoke<ScriptDetail>('script_detail', { id });
+}
+
+/** 编译检查脚本源码；返回 null 表示语法正确。 */
+export async function validateScript(source: string): Promise<ScriptDiagnostic | null> {
+  return invoke<ScriptDiagnostic | null>('validate_script', { source });
 }
 
 export async function saveScript(request: {
