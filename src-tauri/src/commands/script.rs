@@ -390,6 +390,34 @@ pub async fn delete_script(
 }
 
 #[tauri::command]
+pub async fn move_script(
+    state: State<'_, AppState>,
+    id: String,
+    delta: i32,
+) -> Result<ScriptLibraryView, AppError> {
+    validate_id(&id)?;
+    let config = state.config.view().config;
+    if !config.script.scripts.iter().any(|script| script.id == id) {
+        return Err(AppError::new(ErrorCode::InvalidConfig, "脚本不存在"));
+    }
+    // 脚本库顺序由后端持有：这里只调整数组顺序，active_id 与运行状态都不受影响。
+    let outcome = state.config.update_script(|script| {
+        let Some(index) = script.scripts.iter().position(|item| item.id == id) else {
+            return;
+        };
+        let target = index as i64 + delta as i64;
+        if target < 0 || target >= script.scripts.len() as i64 {
+            return;
+        }
+        script.scripts.swap(index, target as usize);
+    });
+    if let Some(error) = outcome.error {
+        tracing::warn!(message = %error.message, "script order not persisted");
+    }
+    Ok(library(&outcome.config))
+}
+
+#[tauri::command]
 pub async fn set_active_script(
     state: State<'_, AppState>,
     id: String,

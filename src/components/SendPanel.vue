@@ -437,6 +437,7 @@ onBeforeUnmount(() => {
   <section class="send-panel">
     <div class="panel-head send-head">
       <h3>发送</h3>
+      <span class="format-tag">{{ formatLabel(format) }}</span>
       <span v-if="hexHint" class="head-status error hex-hint">{{ hexHint }}</span>
       <span v-else-if="error" class="head-status error">{{ error }}</span>
       <span v-else-if="info" class="head-status info">{{ info }}</span>
@@ -465,9 +466,6 @@ onBeforeUnmount(() => {
             @update:model-value="handleTargetChange"
           />
         </label>
-        <span class="format-tag">
-          {{ formatLabel(format) }}
-        </span>
       </span>
     </div>
 
@@ -490,16 +488,12 @@ onBeforeUnmount(() => {
       <span class="script-group">
         <button
           type="button"
-          class="ghost small"
+          class="ghost small icon-only"
           :disabled="!scriptAvailable"
-          v-tip="
-            scriptAvailable
-              ? '管理脚本库'
-              : '转发模式下脚本不启用，请先关闭串口转发'
-          "
+          aria-label="脚本库"
           @click="emit('script-manage')"
         >
-          脚本库…
+          <span class="icon icon-code" aria-hidden="true" />
         </button>
         <AppSelect
           class="script-select"
@@ -620,6 +614,11 @@ onBeforeUnmount(() => {
   font-family: var(--font-mono);
   font-size: var(--font-size-data);
   line-height: 1.45;
+}
+
+/* 输入区铺满面板宽度，外扩的焦点环会被面板边缘裁掉，改为画在内部。 */
+.send-input:focus {
+  outline-offset: -2px;
 }
 
 .send-footer {

@@ -6,6 +6,7 @@ import ScriptGuide from './ScriptGuide.vue';
 import {
   createScript,
   deleteScript,
+  moveScript,
   saveScript,
   scriptDetail,
   scriptLibrary,
@@ -41,6 +42,15 @@ const activeName = computed(
 
 const activeScript = computed(() =>
   props.library.scripts.find((script) => script.id === props.library.activeId),
+);
+
+/** 当前选中脚本在列表中的位置，用于上下移按钮的可用状态。 */
+const selectedIndex = computed(() =>
+  props.library.scripts.findIndex((script) => script.id === selectedId.value),
+);
+const canMoveUp = computed(() => selectedIndex.value > 0 && !busy.value);
+const canMoveDown = computed(
+  () => selectedIndex.value >= 0 && selectedIndex.value < props.library.scripts.length - 1 && !busy.value,
 );
 
 function describeError(value: unknown): string {
@@ -195,6 +205,22 @@ async function handleDelete(): Promise<void> {
   }
 }
 
+async function handleMove(delta: number): Promise<void> {
+  if (!detail.value || busy.value) {
+    return;
+  }
+  busy.value = true;
+  error.value = '';
+  info.value = '';
+  try {
+    emit('library-change', await moveScript(detail.value.id, delta));
+  } catch (moveError) {
+    error.value = describeError(moveError);
+  } finally {
+    busy.value = false;
+  }
+}
+
 async function handleSetActive(): Promise<void> {
   if (!detail.value) {
     return;
@@ -280,6 +306,35 @@ onMounted(() => {
             </button>
           </li>
         </ul>
+
+        <div class="list-actions">
+          <button
+            type="button"
+            class="ghost small"
+            :disabled="!canMoveUp"
+            aria-label="脚本上移"
+            @click="handleMove(-1)"
+          >
+            <span class="icon icon-arrow-up" aria-hidden="true" />
+          </button>
+          <button
+            type="button"
+            class="ghost small"
+            :disabled="!canMoveDown"
+            aria-label="脚本下移"
+            @click="handleMove(1)"
+          >
+            <span class="icon icon-arrow-down" aria-hidden="true" />
+          </button>
+          <button
+            type="button"
+            class="danger small"
+            :disabled="busy || !detail || library.scripts.length <= 1"
+            @click="handleDelete"
+          >
+            删除
+          </button>
+        </div>
       </aside>
 
       <ScriptGuide v-if="guideVisible && detail" @close="guideVisible = false" />
@@ -348,14 +403,6 @@ onMounted(() => {
     </div>
 
     <template #footer>
-      <button
-        type="button"
-        class="danger small"
-        :disabled="busy || !detail || library.scripts.length <= 1"
-        @click="handleDelete"
-      >
-        删除
-      </button>
       <span class="spacer" />
       <button type="button" class="ghost" :disabled="busy" @click="handleClose">取消</button>
       <button type="button" class="primary" :disabled="busy || !detail" @click="handleSave">
@@ -434,6 +481,20 @@ onMounted(() => {
 .script-row.active {
   border-color: var(--color-accent);
   background: var(--color-accent-soft);
+}
+
+/* 列表底部操作行：与 CommandEditorDialog 的 .move-row 同参数。 */
+.list-actions {
+  display: flex;
+  flex: none;
+  gap: var(--space-1);
+  margin-top: var(--space-2);
+  padding-top: var(--space-2);
+  border-top: 1px solid var(--color-border);
+}
+
+.list-actions button {
+  flex: 1;
 }
 
 .row-name {

@@ -37,6 +37,16 @@
   gap: 6px;
 }
 
+/* 纯图标按钮：收成方形并居中，高度跟随控件最小高度，便于与下拉/输入框并排。 */
+.icon-only {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: var(--control-height);
+  padding: 0;
+}
+
 /* 列表为空时的占位文案。 */
 .empty {
   margin: 0;

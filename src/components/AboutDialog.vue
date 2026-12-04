@@ -62,7 +62,7 @@ onUnmounted(() => window.removeEventListener('keydown', handleKeydown, true));
               class="repo-link"
               :href="REPO_URL"
               rel="noopener noreferrer"
-              title="点击复制地址"
+              v-tip="'点击复制地址'"
               @click.prevent.stop="copyRepoUrl"
             >{{ REPO_URL }}</a>
           </dd>
