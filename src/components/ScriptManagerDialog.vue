@@ -2,6 +2,7 @@
 import { computed, onMounted, ref } from 'vue';
 import ModalDialog from './ModalDialog.vue';
 import ScriptEditor from './ScriptEditor.vue';
+import ScriptGuide from './ScriptGuide.vue';
 import {
   createScript,
   deleteScript,
@@ -24,6 +25,7 @@ const emit = defineEmits<{
 
 const selectedId = ref('');
 const detail = ref<ScriptDetail | null>(null);
+const guideVisible = ref(false);
 const draftName = ref('');
 const draftSource = ref('');
 const draftInterval = ref(1000);
@@ -123,10 +125,17 @@ async function saveCurrent(showInfo = true): Promise<boolean> {
   }
 }
 
+async function handleSave(): Promise<void> {
+  guideVisible.value = false;
+  await saveCurrent(true);
+}
+
 async function selectScript(id: string): Promise<void> {
   if (busy.value || id === selectedId.value) {
     return;
   }
+  // 先回到编辑区，自动保存失败时错误才能被看到。
+  guideVisible.value = false;
   if (dirty.value && detail.value) {
     const saved = await saveCurrent(false);
     if (!saved) {
@@ -137,6 +146,7 @@ async function selectScript(id: string): Promise<void> {
 }
 
 async function handleCreate(): Promise<void> {
+  guideVisible.value = false;
   if (dirty.value && detail.value) {
     const saved = await saveCurrent(false);
     if (!saved) {
@@ -170,6 +180,7 @@ async function handleDelete(): Promise<void> {
   try {
     const library = await deleteScript(detail.value.id);
     emit('library-change', library);
+    guideVisible.value = false;
     const next = library.activeId || library.scripts[0]?.id || '';
     if (next !== '') {
       await loadDetail(next);
@@ -266,7 +277,9 @@ onMounted(() => {
         </ul>
       </aside>
 
-      <section v-if="detail" class="editor">
+      <ScriptGuide v-if="guideVisible && detail" @close="guideVisible = false" />
+
+      <section v-if="detail" v-show="!guideVisible" class="editor">
         <div class="editor-head">
           <span v-if="state.running" class="running-badge">
             ● 运行中{{ state.name ? `：${state.name}` : '' }}
@@ -276,7 +289,15 @@ onMounted(() => {
           <button
             type="button"
             class="ghost small"
-            :disabled="busy || activeScript?.id === detail.id"
+            v-tip="'查看 Rhai 基本语法与官方文档入口'"
+            @click="guideVisible = true"
+          >
+            编写指引
+          </button>
+          <button
+            type="button"
+            class="ghost small"
+            :disabled="busy || activeScript?.id === detail?.id"
             @click="handleSetActive"
           >
             设为当前脚本
@@ -302,7 +323,7 @@ onMounted(() => {
           </label>
         </div>
 
-        <p class="path muted">data/scripts/{{ detail.id }}.rhai</p>
+        <p class="path muted">data/scripts/{{ detail?.id }}.rhai</p>
 
         <ScriptEditor v-model="draftSource" :disabled="busy" @change="markDirty" />
 
@@ -318,7 +339,7 @@ onMounted(() => {
         <p v-else-if="info" class="info">{{ info }}</p>
       </section>
 
-      <p v-else class="muted empty">脚本库为空，请新建脚本。</p>
+      <p v-if="!detail" class="muted empty">脚本库为空，请新建脚本。</p>
     </div>
 
     <template #footer>
@@ -332,7 +353,7 @@ onMounted(() => {
       </button>
       <span class="spacer" />
       <button type="button" class="ghost" :disabled="busy" @click="handleClose">关闭</button>
-      <button type="button" class="primary" :disabled="busy || !detail" @click="saveCurrent(true)">
+      <button type="button" class="primary" :disabled="busy || !detail" @click="handleSave">
         {{ busy ? '处理中…' : '保存并应用' }}
       </button>
     </template>

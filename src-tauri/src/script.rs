@@ -601,7 +601,9 @@ impl Sink {
 mod tests {
     use std::time::{Duration, Instant};
 
-    use super::{default_script, parse_hex, validate, ScriptAction, ScriptHost, ScriptOptions};
+    use super::{
+        default_script, parse_hex, validate, Engine, ScriptAction, ScriptHost, ScriptOptions,
+    };
 
     fn options(source: &str, interval_ms: u64) -> ScriptOptions {
         ScriptOptions {
@@ -647,6 +649,101 @@ mod tests {
             .expect("source fits")
             .expect("broken source should report a diagnostic");
         assert_eq!((wide.line, wide.column), (1, 33), "{wide:?}");
+    }
+
+    #[test]
+    fn guide_snippets_compile() {
+        let snippets = [
+            r#"let count = 0;        // 整数
+const LIMIT = 10;     // 常量
+let name = "bridge";  // 字符串
+let data = blob(4, 0); // BLOB（字节数组）
+count += 1;
+/* 也支持
+   块注释 */
+"#,
+            r#"if count > LIMIT {
+    count = 0;
+} else if count == LIMIT {
+    count -= 1;
+} else {
+    count += 1;
+}
+
+switch count {
+    0 => print("zero"),
+    1 | 2 => print("small"),
+    _ => print("large")
+}
+
+for index in 0..10 {
+    if index == 3 { continue; }
+    if index == 8 { break; }
+}
+
+let total = 0;
+while total < 100 {
+    total += 1;
+}
+"#,
+            r#"let values = [1, 2, 3];
+values.push(4);
+print(`values=${values.len}`);
+
+let device = #{ name: "bridge", baud: 115200 };
+print(device.name);
+device.baud = 9600;
+"#,
+            r#"fn sum(a, b) {
+    a + b
+}
+
+fn on_open() {
+    print("script started");
+}
+
+fn on_rx(conn_id, data) {
+    if match_prefix(data, "01 03") {
+        send_hex("01 03 00 00 00 01 84 0A");
+    }
+}
+
+fn on_timer() {
+    send_text("PING\r\n");
+}
+"#,
+            r#"fn on_open() {
+    state_set("count", 0);
+}
+
+fn on_rx(conn_id, data) {
+    let count = state_get("count");
+    state_set("count", count + 1);
+}
+"#,
+        ];
+        for (index, snippet) in snippets.iter().enumerate() {
+            if let Some(diagnostic) = super::diagnose(snippet).expect("snippet fits") {
+                panic!("guide snippet {index} failed: {diagnostic:?}\n{snippet}");
+            }
+        }
+    }
+
+    #[test]
+    fn guide_runtime_snippets_work() {
+        let engine = Engine::new();
+        let blob_len: i64 = engine
+            .eval("let data = blob(4, 0); data.len")
+            .expect("blob should be available");
+        assert_eq!(blob_len, 4);
+        let array_len: i64 = engine
+            .eval("let values = [1, 2, 3]; values.push(4); values.len")
+            .expect("array methods should be available");
+        assert_eq!(array_len, 4);
+        let device_name: String = engine
+            .eval(r#"let device = #{ name: "bridge", baud: 115200 }; device.name"#)
+            .expect("object maps should be available");
+        assert_eq!(device_name, "bridge");
     }
 
     #[test]
