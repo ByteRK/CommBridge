@@ -2,71 +2,45 @@
 /**
  * 双向流量带：接收与发送两块面板之间的分隔线。
  *
- * 空闲时是两条安静的发丝线，有数据时分别从左右向中间生长——接收在左、发送在右，
- * 中间正是「桥」的位置。这是全界面唯一一处带色彩与动势的装饰，但长度完全由
- * 真实速率决定，不播无意义的循环动画。
+ * 没有数据时只是两条极淡的轨道；某一方向有数据时，该轨道上会有一道流光通过——
+ * 接收自左向右，发送自右向左，速度随实时速率变化（越快越急）。这是全界面唯一
+ * 一处“会动”的装饰，但它只在真的有数据时出现，且动得快慢由链路本身决定。
  */
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
+import { computed } from 'vue';
 import { formatByteCount } from '../utils/format';
 
 const props = defineProps<{
   rxBytesPerSecond: number;
   txBytesPerSecond: number;
-  /** 通道是否处于打开状态；关闭时保持发丝线。 */
+  /** 通道是否处于打开状态；关闭时两条轨道保持静止。 */
   active: boolean;
 }>();
 
-/** 速率下限：极慢的链路也要有可见的一档，避免偶尔来一字节时几乎不显示。 */
-const FLOOR_BPS = 512;
-/** 峰值记忆按 500ms 衰减 12%，约 10 秒回落到基线，速率骤降时轨道不会突然缩到 0。 */
-const DECAY_INTERVAL_MS = 500;
-const DECAY_RATE = 0.88;
+/** 1 KB/s 时一圈约 2.6s；速率每提高约 5 倍，周期减半；极快时收敛到 260ms。 */
+const BASE_RATE_BPS = 1024;
+const SLOWEST_MS = 2600;
+const FASTEST_MS = 260;
+/**
+ * 周期分档：速率每几百毫秒刷新一次，若时长连续变化，CSS 动画会在中途被改 duration
+ * 而"跳帧"。取最近的档位，小波动不会换档，换档时也只是快慢变化。
+ */
+const SPEED_STEPS_MS = [260, 360, 480, 640, 840, 1100, 1400, 1800, 2200, 2600];
 
-const rxPeak = ref(FLOOR_BPS);
-const txPeak = ref(FLOOR_BPS);
-
-watch(
-  () => props.rxBytesPerSecond,
-  (rate) => {
-    if (rate > rxPeak.value) {
-      rxPeak.value = rate;
-    }
-  },
-);
-watch(
-  () => props.txBytesPerSecond,
-  (rate) => {
-    if (rate > txPeak.value) {
-      txPeak.value = rate;
-    }
-  },
-);
-
-let decayTimer: number | null = null;
-onMounted(() => {
-  decayTimer = window.setInterval(() => {
-    rxPeak.value = Math.max(FLOOR_BPS, rxPeak.value * DECAY_RATE);
-    txPeak.value = Math.max(FLOOR_BPS, txPeak.value * DECAY_RATE);
-  }, DECAY_INTERVAL_MS);
-});
-onUnmounted(() => {
-  if (decayTimer !== null) {
-    window.clearInterval(decayTimer);
-    decayTimer = null;
-  }
-});
-
-function ratio(rate: number, peak: number): number {
+function cycleMs(rate: number): string {
   if (rate <= 0) {
-    return 0;
+    return '';
   }
-  return Math.min(1, rate / peak);
+  const factor = Math.pow(Math.max(rate, 1) / BASE_RATE_BPS, 0.45);
+  const raw = Math.min(SLOWEST_MS, Math.max(FASTEST_MS, SLOWEST_MS / Math.max(factor, 1)));
+  const step = SPEED_STEPS_MS.find((value) => value >= raw) ?? SLOWEST_MS;
+  return `${step}ms`;
 }
 
-const rxRatio = computed(() => (props.active ? ratio(props.rxBytesPerSecond, rxPeak.value) : 0));
-const txRatio = computed(() => (props.active ? ratio(props.txBytesPerSecond, txPeak.value) : 0));
-const rxWidth = computed(() => `${(rxRatio.value * 100).toFixed(1)}%`);
-const txWidth = computed(() => `${(txRatio.value * 100).toFixed(1)}%`);
+const rxActive = computed(() => props.active && props.rxBytesPerSecond > 0);
+const txActive = computed(() => props.active && props.txBytesPerSecond > 0);
+/** 把周期塞进 CSS 变量，动画由样式表声明，切换时不必重建元素。 */
+const rxStyle = computed(() => ({ '--flow-duration': cycleMs(props.rxBytesPerSecond) }));
+const txStyle = computed(() => ({ '--flow-duration': cycleMs(props.txBytesPerSecond) }));
 
 const label = computed(() => {
   if (!props.active) {
@@ -80,11 +54,11 @@ const label = computed(() => {
 
 <template>
   <div class="flow-rail" :class="{ 'is-active': active }" role="img" :aria-label="label">
-    <span class="lane is-rx" :class="{ 'has-flow': rxRatio > 0 }">
-      <span class="fill" :style="{ width: rxWidth }" />
+    <span class="lane is-rx" :class="{ 'has-flow': rxActive }" :style="rxStyle">
+      <span v-if="rxActive" class="comet" />
     </span>
-    <span class="lane is-tx" :class="{ 'has-flow': txRatio > 0 }">
-      <span class="fill" :style="{ width: txWidth }" />
+    <span class="lane is-tx" :class="{ 'has-flow': txActive }" :style="txStyle">
+      <span v-if="txActive" class="comet" />
     </span>
   </div>
 </template>
@@ -94,63 +68,67 @@ const label = computed(() => {
   display: grid;
   flex: none;
   gap: 2px;
-  padding: 2px 0;
+  padding: 3px 0;
   border-top: 1px solid var(--color-border);
   background: var(--color-bg);
 }
 
 .lane {
   position: relative;
-  height: 2px;
+  height: 3px;
   overflow: hidden;
-  /* 空闲时只看出一条极淡的凹槽，提示这里是一条"管道"，不与分割线抢注意力。 */
+  /* 轨道本身只是一条极淡的凹槽，亮点全部交给流光。 */
   background: var(--color-hairline);
 }
 
-.fill {
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  width: 0;
-  transition: width 180ms linear;
-}
-
-.is-rx .fill {
-  left: 0;
-  background: var(--color-text-muted);
-  opacity: 0.7;
-}
-
-.is-tx .fill {
-  right: 0;
-  background: var(--color-tx);
-}
-
-/* 前缘高光：让"走到哪里"比长度本身更清楚，静止不闪。 */
-.lane.has-flow .fill::after {
-  content: "";
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  width: 2px;
-  background: currentColor;
-  box-shadow: 0 0 5px currentColor;
-  opacity: 0.9;
-}
-
-.is-rx .fill::after {
-  right: 0;
+.is-rx .comet {
   color: var(--color-text);
+  animation: flow-rx var(--flow-duration, 1.2s) linear infinite;
 }
 
-.is-tx .fill::after {
-  left: 0;
+.is-tx .comet {
   color: var(--color-tx);
+  animation: flow-tx var(--flow-duration, 1.2s) linear infinite;
 }
 
+/* 流光：水平方向是头亮尾淡的彗尾，垂直方向中间最亮，像一道光穿过细管。 */
+.comet {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 32%;
+  background-image:
+    linear-gradient(180deg, transparent, currentColor 50%, transparent),
+    linear-gradient(90deg, transparent, currentColor 55%, transparent);
+  opacity: 0.9;
+  will-change: transform;
+}
+
+@keyframes flow-rx {
+  from {
+    transform: translateX(-105%);
+  }
+  to {
+    transform: translateX(255%);
+  }
+}
+
+@keyframes flow-tx {
+  from {
+    transform: translateX(255%);
+  }
+  to {
+    transform: translateX(-105%);
+  }
+}
+
+/* 减少动态：不播循环动画，改为整条轨道均匀点亮，仍然表示“这个方向在走数据”。 */
 @media (prefers-reduced-motion: reduce) {
-  .fill {
-    transition: none;
+  .comet {
+    left: 0;
+    width: 100%;
+    animation: none;
+    opacity: 0.5;
   }
 }
 </style>
