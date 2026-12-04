@@ -242,7 +242,11 @@ onMounted(() => {
   <ModalDialog
     title="脚本管理"
     subtitle="Rhai · 仅非转发模式"
-    :width="900"
+    :width="1400"
+    :height="900"
+    resizable
+    :min-width="720"
+    :min-height="480"
     @close="handleClose"
   >
     <div class="manager">
@@ -365,10 +369,9 @@ onMounted(() => {
   display: grid;
   grid-template-columns: 220px minmax(0, 1fr);
   gap: var(--space-3);
-  /* 窗口最小 1024×640 时也要完整显示：管理器高度固定，
-     列表与编辑器各自在内部滚动，不再把弹窗撑高。 */
-  height: min(560px, calc(100vh - 168px));
-  min-height: 320px;
+  /* 跟随弹窗高度：列表与编辑区各自在内部滚动/伸缩。 */
+  height: 100%;
+  min-height: 0;
 }
 
 .script-list {
