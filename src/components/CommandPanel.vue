@@ -46,9 +46,15 @@ function fill(item: CommandItem): void {
   emit('fill', item);
 }
 
-function sendNow(item: CommandItem): void {
-  if (props.isOpen) {
-    emit('send', item);
+function sendNow(item: CommandItem, event: MouseEvent): void {
+  if (!props.isOpen) {
+    return;
+  }
+  emit('send', item);
+  // 鼠标点击后主动失焦，否则按钮和整行会因 focus-within 一直保持高亮。
+  // 键盘触发（detail === 0）保留焦点，方便继续操作。
+  if (event.detail > 0) {
+    (event.currentTarget as HTMLButtonElement | null)?.blur();
   }
 }
 </script>
@@ -87,7 +93,7 @@ function sendNow(item: CommandItem): void {
           class="primary small quick-send"
           :disabled="!isOpen"
           :aria-label="`发送指令：${item.note || item.content}`"
-          @click.stop="sendNow(item)"
+          @click.stop="sendNow(item, $event)"
         >
           发送
         </button>
@@ -194,19 +200,21 @@ function sendNow(item: CommandItem): void {
 .command-row .quick-send {
   flex: none;
   align-self: center;
-  margin-right: 2px;
+  margin-right: var(--space-2);
   opacity: 0;
   transition: opacity 0.08s linear;
 }
 
+/* 用 focus-visible 而不是 focus-within：鼠标点击后按钮会保持焦点，
+   focus-within 会让它在移开鼠标后仍然显示。键盘聚焦仍能看到按钮。 */
 .command-row:hover .quick-send,
-.command-row:focus-within .quick-send {
+.command-row .quick-send:focus-visible {
   opacity: 1;
 }
 
 /* 只有可见时才降低禁用态透明度，避免覆盖上面的隐藏规则。 */
 .command-row:hover .quick-send:disabled,
-.command-row:focus-within .quick-send:disabled {
+.command-row .quick-send:disabled:focus-visible {
   opacity: 0.4;
 }
 

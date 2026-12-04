@@ -1209,6 +1209,9 @@ function validateSend(): string {
   return '';
 }
 
+/** HEX 内容非法时直接禁用发送按钮；错误文案仍由 sendError 行内展示。 */
+const sendContentInvalid = computed(() => validateSend() !== '');
+
 function handleContentChange(value: string): void {
   sendContent.value = value;
   sendInfo.value = '';
@@ -1664,6 +1667,7 @@ onUnmounted(() => {
           :is-sending="isSending"
           :error="sendError"
           :info="sendInfo"
+          :content-invalid="sendContentInvalid"
           :auto-send-enabled="autoSendEnabled"
           :auto-send-interval-ms="autoSendIntervalMs"
           :scripts="scriptLibrary.scripts"

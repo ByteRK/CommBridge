@@ -18,34 +18,76 @@ export function formatHexText(raw: string): string {
     .join('\n');
 }
 
-/**
- * 格式化只会压缩空白并插入分隔空格，不会增删非空白字符；因此用“光标左侧
- * 非空白字符数”做映射，即使输入了非法字符也不会错位。
- */
-export function countSignificantCharsBefore(text: string, caret: number): number {
-  const head = text.slice(0, Math.max(0, caret));
-  let count = 0;
-  for (const character of head) {
-    if (!/\s/.test(character)) {
-      count += 1;
-    }
-  }
-  return count;
+/** 是否含 HEX 草稿不允许的字符：只接受 0-9 / a-f / A-F 与空白。 */
+export function hasNonHexCharacters(text: string): boolean {
+  return /[^0-9a-fA-F\s]/.test(text);
 }
 
-/** 格式化后第 N 个非空白字符之后的位置；N 为 0 时回到行首。 */
-export function caretAfterSignificantChars(formatted: string, significantCount: number): number {
-  if (significantCount <= 0) {
+/** 光标前的保留结构：有效字符数与换行数（其余空白会被格式化丢弃）。 */
+interface HexTokenCounts {
+  chars: number;
+  breaks: number;
+}
+
+function countTokensBefore(text: string, caret: number): HexTokenCounts {
+  const end = Math.max(0, Math.min(caret, text.length));
+  let chars = 0;
+  let breaks = 0;
+  for (let index = 0; index < end; index += 1) {
+    const character = text[index] ?? '';
+    if (character === '\n') {
+      breaks += 1;
+    } else if (!/\s/.test(character)) {
+      chars += 1;
+    }
+  }
+  return { chars, breaks };
+}
+
+/**
+ * 格式化文本中第 `chars` 个非空白字符、第 `breaks` 个换行之后的位置。
+ * 两个计数分别映射，因此行尾换行不会被“吸附”回上一行行末。
+ */
+function caretForTokens(formatted: string, tokens: HexTokenCounts): number {
+  if (tokens.chars <= 0 && tokens.breaks <= 0) {
     return 0;
   }
-  let seen = 0;
+  let chars = 0;
+  let breaks = 0;
   for (let index = 0; index < formatted.length; index += 1) {
-    if (!/\s/.test(formatted[index] ?? '')) {
-      seen += 1;
-      if (seen >= significantCount) {
-        return index + 1;
-      }
+    const character = formatted[index] ?? '';
+    if (character === '\n') {
+      breaks += 1;
+    } else if (character !== ' ') {
+      chars += 1;
+    }
+    if (chars >= tokens.chars && breaks >= tokens.breaks) {
+      return index + 1;
     }
   }
   return formatted.length;
+}
+
+export interface HexDraft {
+  text: string;
+  selectionStart: number;
+  selectionEnd: number;
+}
+
+/**
+ * 格式化 HEX 草稿并映射选区。
+ *
+ * 旧实现只按“光标左侧非空白字符数”定位，会把换行后的光标拉回上一行
+ * 行尾：连续回车时换行堆在末尾却无法用退格删除。这里把换行也作为
+ * 保留结构单独计数，回车/退格/粘贴多行都能落在正确位置。
+ */
+export function formatHexDraft(raw: string, start: number, end = start): HexDraft {
+  const text = formatHexText(raw);
+  const from = caretForTokens(text, countTokensBefore(raw, start));
+  const to = caretForTokens(text, countTokensBefore(raw, end));
+  return {
+    text,
+    selectionStart: Math.min(from, to),
+    selectionEnd: Math.max(from, to),
+  };
 }
