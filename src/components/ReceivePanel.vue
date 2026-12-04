@@ -45,8 +45,13 @@ const charWidth = ref(8);
 /** 中日韩宽字符相对半个 ASCII 字符的列数（通常约 1.7）。 */
 const wideCharColumns = ref(1.7);
 const following = ref(true);
-let lastFirstSeq: number | undefined;
 let resizeObserver: ResizeObserver | null = null;
+/** 最近一次用户滚动类交互的时间，用于让位给浏览器随后派发的 scroll 事件。 */
+let lastUserInteractionAt = 0;
+
+function noteUserInteraction(): void {
+  lastUserInteractionAt = performance.now();
+}
 
 interface LineMeasure {
   textLength: number;
@@ -103,16 +108,29 @@ function wrappedLineCount(block: DisplayBlock, maxColumns: number): number {
   return measured;
 }
 
-/** 累计前缀和：每块高度 = 前缀行 + 换行后的行数 × 行高 + 固定内边距。 */
+/** 当前宽度下一行可容纳的列数；用于换行行数与块高估算。 */
+function maxColumnsForViewport(): number {
+  const contentWidth = Math.max(1, viewportWidth.value - BLOCK_HORIZONTAL_PADDING_PX);
+  return Math.max(1, Math.floor(contentWidth / Math.max(1, charWidth.value)));
+}
+
+/** 单块高度 = 前缀行 + 换行后的行数 × 行高 + 固定内边距。 */
+function blockHeight(block: DisplayBlock, maxColumns: number, textLineHeight: number): number {
+  return (
+    PREFIX_LINE_HEIGHT_PX +
+    BLOCK_EXTRA_HEIGHT_PX +
+    wrappedLineCount(block, maxColumns) * textLineHeight
+  );
+}
+
+/** 累计前缀和：每块高度由 blockHeight 计算。 */
 const layout = computed(() => {
   const textLineHeight = props.fontSizePx * DATA_LINE_HEIGHT_FACTOR;
-  const contentWidth = Math.max(1, viewportWidth.value - BLOCK_HORIZONTAL_PADDING_PX);
-  const maxColumns = Math.max(1, Math.floor(contentWidth / Math.max(1, charWidth.value)));
+  const maxColumns = maxColumnsForViewport();
   const rows: VirtualRow[] = [];
   let top = 0;
   for (const block of props.blocks) {
-    const lineCount = wrappedLineCount(block, maxColumns);
-    const height = PREFIX_LINE_HEIGHT_PX + BLOCK_EXTRA_HEIGHT_PX + lineCount * textLineHeight;
+    const height = blockHeight(block, maxColumns, textLineHeight);
     rows.push({ block, top, height });
     top += height;
   }
@@ -149,6 +167,28 @@ const visibleRows = computed<VirtualRow[]>(() => {
 
 const followPaused = computed(() => !following.value && props.blocks.length > 0);
 
+/** 上一帧列表中被丢弃的前缀总高度：丢弃最旧块时据此平移滚动位置，避免视口跳动。 */
+function droppedPrefixHeight(previous: DisplayBlock[], firstSeq: number | undefined): number {
+  if (firstSeq === undefined) {
+    return 0;
+  }
+  const index = previous.findIndex((block) => block.seq === firstSeq);
+  const removedCount = index < 0 ? previous.length : index;
+  if (removedCount === 0) {
+    return 0;
+  }
+  const textLineHeight = props.fontSizePx * DATA_LINE_HEIGHT_FACTOR;
+  const maxColumns = maxColumnsForViewport();
+  let height = 0;
+  for (let i = 0; i < removedCount; i += 1) {
+    const block = previous[i];
+    if (block) {
+      height += blockHeight(block, maxColumns, textLineHeight);
+    }
+  }
+  return height;
+}
+
 function scrollToBottom(): void {
   const element = listRef.value;
   if (!element) {
@@ -168,35 +208,98 @@ function handleScroll(): void {
   following.value = element.scrollHeight - element.scrollTop - element.clientHeight < 32;
 }
 
+/** 滚轮向上：先于下一次数据刷新暂停跟随，避免 30ms 自动滚动把用户刚滚出的位置抢回底部。 */
+function handleWheel(event: WheelEvent): void {
+  noteUserInteraction();
+  const element = listRef.value;
+  // 内容不足一屏时滚轮不会改变位置，不应因此关闭自动跟随。
+  if (!element || event.deltaY >= 0 || element.scrollHeight - element.clientHeight < 8) {
+    return;
+  }
+  following.value = false;
+}
+
+/** 点按/拖动滚动条（内容宽度之外的区域）同样视为手动查看历史。 */
+function handlePointerDown(event: PointerEvent): void {
+  noteUserInteraction();
+  const element = listRef.value;
+  if (!element || element.scrollHeight - element.clientHeight < 8) {
+    return;
+  }
+  if (event.clientX - element.getBoundingClientRect().left >= element.clientWidth) {
+    following.value = false;
+  }
+}
+
+/** 键盘滚动（PageUp/Home/方向键等）也属于用户查看历史。 */
+function handleKeydown(event: KeyboardEvent): void {
+  if (
+    event.key === 'PageUp' ||
+    event.key === 'PageDown' ||
+    event.key === 'Home' ||
+    event.key === 'End' ||
+    event.key.startsWith('Arrow')
+  ) {
+    noteUserInteraction();
+  }
+}
+
+/** 选区是否落在接收数据区内。 */
+function hasSelectionInsideList(): boolean {
+  const element = listRef.value;
+  const selection = document.getSelection();
+  if (!element || !selection || selection.isCollapsed || selection.rangeCount === 0) {
+    return false;
+  }
+  return element.contains(selection.getRangeAt(0).commonAncestorContainer);
+}
+
+// 选中文本准备复制时同样暂停自动滚动，否则新数据会把选区挤走。
+function handleSelectionChange(): void {
+  if (following.value && hasSelectionInsideList()) {
+    following.value = false;
+  }
+}
+
 function resumeFollow(): void {
   following.value = true;
   void nextTick(() => scrollToBottom());
 }
 
-// 数据更新：普通追加时沿用跟随状态；清空/丢弃最旧块/重置后强制回到底部。
+// 数据更新：跟随状态下始终贴底；用户已暂停时保持当前视口。
+// 缓冲区丢弃最旧块会改变首块 seq，此时按被移除内容的高度平移滚动位置，
+// 既不强行回到底部，也不让正在查看的内容向上移动。
 watch(
   () => props.blocks,
-  async (list) => {
-    const firstSeq = list[0]?.seq;
-    const frontChanged = list.length > 0 && lastFirstSeq !== undefined && firstSeq !== lastFirstSeq;
+  (list, previous) => {
+    const element = listRef.value;
     if (list.length === 0) {
-      lastFirstSeq = undefined;
       following.value = true;
       scrollTop.value = 0;
-      const element = listRef.value;
       if (element) {
         element.scrollTop = 0;
       }
       return;
     }
-    lastFirstSeq = firstSeq;
-    if (frontChanged) {
-      following.value = true;
-    }
+    const frontChanged = previous.length > 0 && previous[0]?.seq !== list[0]?.seq;
     if (!following.value) {
+      if (!frontChanged || !element) {
+        return;
+      }
+      const droppedHeight = droppedPrefixHeight(previous, list[0]?.seq);
+      if (droppedHeight <= 0) {
+        return;
+      }
+      const target = Math.max(0, scrollTop.value - droppedHeight);
+      element.scrollTop = target;
+      scrollTop.value = element.scrollTop;
       return;
     }
-    await nextTick();
+    // 用户刚操作滚动（触摸拖动/滚动条拖动/键盘）时，先让浏览器派发 scroll 事件，
+    // 由 handleScroll 决定是否继续跟随；避免 30ms 刷新抢在 scroll 事件前拉回底部。
+    if (performance.now() - lastUserInteractionAt < 120) {
+      return;
+    }
     scrollToBottom();
   },
   { flush: 'post' },
@@ -240,6 +343,7 @@ watch(
 );
 
 onMounted(() => {
+  document.addEventListener('selectionchange', handleSelectionChange);
   const element = listRef.value;
   if (!element) {
     return;
@@ -262,6 +366,7 @@ onMounted(() => {
 });
 
 onUnmounted(() => {
+  document.removeEventListener('selectionchange', handleSelectionChange);
   resizeObserver?.disconnect();
   resizeObserver = null;
 });
@@ -325,7 +430,15 @@ function blockClass(block: DisplayBlock): Record<string, boolean> {
       </button>
     </div>
 
-    <div ref="listRef" class="receive-list" @scroll="handleScroll">
+    <div
+      ref="listRef"
+      class="receive-list"
+      @scroll="handleScroll"
+      @wheel.passive="handleWheel"
+      @pointerdown="handlePointerDown"
+      @touchstart.passive="noteUserInteraction"
+      @keydown="handleKeydown"
+    >
       <div v-if="blocks.length === 0" class="empty">
         <template v-if="state === 'open'">等待数据…</template>
         <template v-else-if="state === 'opening'">正在连接…</template>
