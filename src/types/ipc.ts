@@ -206,22 +206,29 @@ export interface LogConfig {
   timestampFormat: string;
 }
 
-/** Rhai 发送脚本；源码保存在 data/scripts/main.rhai。 */
-export interface ScriptConfig {
-  enabled: boolean;
+/** 脚本库条目；源码在 data/scripts/<id>.rhai。 */
+export interface ScriptMeta {
+  id: string;
+  name: string;
   intervalMs: number;
 }
 
-export interface ScriptOptions {
+export interface ScriptLibrary {
+  activeId: string;
+  enabled: boolean;
+  scripts: ScriptMeta[];
+}
+
+export interface ScriptDetail {
+  id: string;
+  name: string;
   source: string;
   intervalMs: number;
 }
 
-export interface ScriptView {
-  source: string;
-  enabled: boolean;
-  intervalMs: number;
-  path: string;
+export interface ScriptState {
+  running: boolean;
+  name: string | null;
   error: string | null;
 }
 
@@ -264,8 +271,8 @@ export interface AppConfig {
   ui: UiConfig;
   /** 常用指令（替代原发送历史）。旧配置缺失时按空列表处理。 */
   commands: CommandGroup[];
-  /** 发送脚本元数据；源码单独存放在 data/scripts/main.rhai。 */
-  script: ScriptConfig;
+  /** 脚本库元数据；源码按 id 存放。 */
+  script: ScriptLibrary;
 }
 
 export interface ConfigView {

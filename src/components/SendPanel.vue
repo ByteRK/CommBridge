@@ -6,6 +6,7 @@ import type {
   ConnectionInfo,
   DisplayFormat,
   LineEnding,
+  ScriptMeta,
   SendTarget,
 } from '../types/ipc';
 import { formatLabel } from '../utils/format';
@@ -25,6 +26,13 @@ const props = defineProps<{
   info: string;
   autoSendEnabled: boolean;
   autoSendIntervalMs: number;
+  scripts: ScriptMeta[];
+  activeScriptId: string;
+  scriptEnabled: boolean;
+  scriptRunning: boolean;
+  scriptName: string | null;
+  /** 转发模式下脚本不可用。 */
+  scriptAvailable: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -34,6 +42,8 @@ const emit = defineEmits<{
   (event: 'send'): void;
   (event: 'auto-send-toggle', enabled: boolean): void;
   (event: 'auto-send-interval-change', intervalMs: number): void;
+  (event: 'script-manage'): void;
+  (event: 'script-change', id: string): void;
 }>();
 
 const textareaRef = ref<HTMLTextAreaElement | null>(null);
@@ -66,6 +76,18 @@ const targetOptions = computed<SelectOption<string>[]>(() => {
 });
 
 const placeholder = '输入发送内容';
+
+const scriptOptions = computed<SelectOption<string>[]>(() => {
+  const options = props.scripts.map((script) => ({
+    value: script.id,
+    label: script.name,
+  }));
+  const current = props.activeScriptId;
+  if (current !== '' && !options.some((option) => option.value === current)) {
+    options.push({ value: current, label: current });
+  }
+  return options;
+});
 
 /** HEX 模式下实时规范化：大写 + 每字节空格，并尽量保持光标位置。 */
 function applyHexDraft(value: string, caret: number): void {
@@ -121,6 +143,12 @@ function handleAutoSendInterval(event: Event): void {
   const parsed = Number((event.target as HTMLInputElement).value);
   if (Number.isFinite(parsed)) {
     emit('auto-send-interval-change', parsed);
+  }
+}
+
+function handleScriptChange(value: string): void {
+  if (value !== '') {
+    emit('script-change', value);
   }
 }
 
@@ -189,6 +217,38 @@ watch(
     />
 
     <div class="send-footer">
+      <span class="script-group">
+        <button
+          type="button"
+          class="ghost small script-button"
+          :class="{ active: scriptEnabled }"
+          :disabled="!scriptAvailable"
+          v-tip="
+            scriptAvailable
+              ? '管理脚本库：新建、编辑、删除、启用与切换当前脚本'
+              : '转发模式下脚本不启用，请先关闭串口转发'
+          "
+          @click="emit('script-manage')"
+        >
+          脚本
+        </button>
+        <AppSelect
+          class="script-select"
+          compact
+          :model-value="activeScriptId"
+          :options="scriptOptions"
+          :disabled="!scriptAvailable || scripts.length === 0"
+          aria-label="当前脚本"
+          @update:model-value="handleScriptChange"
+        />
+        <span
+          v-if="scriptRunning"
+          class="script-running"
+          v-tip="`脚本正在运行${scriptName ? `：${scriptName}` : ''}`"
+        >
+          ● 运行中
+        </span>
+      </span>
       <label class="auto-send" v-tip="'按固定间隔自动发送当前内容，关闭通道时自动停止'">
         <input
           type="checkbox"
@@ -294,6 +354,23 @@ watch(
 .target-select {
   flex: 1;
   min-width: 0;
+}
+
+.script-group {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+}
+
+.script-select {
+  width: 96px;
+}
+
+.script-running {
+  color: var(--color-success);
+  font-size: var(--font-size-small);
+  white-space: nowrap;
 }
 
 .auto-send {

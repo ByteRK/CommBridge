@@ -17,6 +17,8 @@ const props = defineProps<{
   configPath: string;
   forwardActive: boolean;
   forwardState: ChannelState;
+  scriptRunning: boolean;
+  scriptName: string | null;
   logState: LogState;
 }>();
 
@@ -89,6 +91,13 @@ const configText = computed(() =>
       </span>
     </button>
     <span v-if="supportsConnections">连接 {{ connectionCount }}</span>
+    <span
+      v-if="scriptRunning"
+      class="script-status"
+      v-tip="`脚本正在运行${scriptName ? `：${scriptName}` : ''}`"
+    >
+      <span class="state-icon">●</span> 脚本 运行中
+    </span>
     <template v-if="forwardActive">
       <span class="sep" />
       <span
@@ -192,6 +201,14 @@ b {
 .state-icon {
   font-size: 9px;
   line-height: 1;
+}
+
+.script-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  color: var(--color-success);
+  font-weight: 600;
 }
 
 .sep {

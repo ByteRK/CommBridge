@@ -114,10 +114,11 @@ pub trait Transport: Send {
 
 ## 6. 发送脚本
 
-- 只在非转发模式启动；`set_script` 保存源码/间隔，通道打开时 `restart_script` 决定是否启动。
+- 脚本库元数据在 `AppConfig.script`，每个脚本源码为 `data/scripts/<id>.rhai`；发送框底部的下拉框切换当前脚本。
+- 只在非转发模式启动；`save_script` / `set_active_script` / `set_script_enabled` 更新库并调用 manager 的 `set_script`。
 - manager 把每个 RX chunk 投递到 256 条的有界队列；Rhai 线程执行 `on_rx`，队列满只丢脚本事件，不影响显示/日志/统计。
 - 脚本发送以 `ScriptAction` 回到 manager，走与 UI 发送相同的 `Session::send`、TX 回显与日志路径；单次 64 KiB、50 次/秒上限在脚本线程侧限制。
-- 运行期错误会停止脚本并发出 `app_notice`；保存前由 `script::validate` 做语法检查。
+- 运行期错误会停止脚本并发出 `app_notice`；启动/停止通过 `script_state_changed` 事件同步前端，发送框与状态栏显示“运行中”。
 
 详细接口与限制见 [scripts.md](scripts.md)。
 

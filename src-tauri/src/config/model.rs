@@ -134,22 +134,81 @@ impl Default for CommandGroup {
     }
 }
 
-/// Optional Rhai send-script configuration. The source itself lives in
-/// `<data>/scripts/main.rhai` so the JSON config stays small.
+/// One entry in the script library. Source lives in
+/// `<data>/scripts/<id>.rhai`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScriptMeta {
+    pub id: String,
+    pub name: String,
+    pub interval_ms: u64,
+}
+
+/// Script library configuration. The active script is the one selected from
+/// the send box; `enabled` controls whether it runs on non-forward channels.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ScriptConfig {
-    /// Whether the script is applied when a non-forward channel opens.
     pub enabled: bool,
-    /// Timer hook interval in milliseconds; 0 disables `on_timer`.
-    pub interval_ms: u64,
+    #[serde(default)]
+    pub active_id: String,
+    #[serde(default)]
+    pub scripts: Vec<ScriptMeta>,
+    /// Legacy single-script interval; read once to migrate old configs, never
+    /// written back.
+    #[serde(default, rename = "intervalMs", skip_serializing)]
+    pub legacy_interval_ms: u64,
 }
+
+pub const DEFAULT_SCRIPT_ID: &str = "main";
 
 impl Default for ScriptConfig {
     fn default() -> Self {
         Self {
             enabled: false,
-            interval_ms: 1000,
+            active_id: DEFAULT_SCRIPT_ID.to_string(),
+            scripts: vec![ScriptMeta {
+                id: DEFAULT_SCRIPT_ID.to_string(),
+                name: "默认脚本".to_string(),
+                interval_ms: 1000,
+            }],
+            legacy_interval_ms: 0,
+        }
+    }
+}
+
+impl ScriptConfig {
+    /// Migrates the single-script schema and repairs an empty/unknown active id.
+    pub fn normalize(&mut self) {
+        self.scripts.retain(|script| !script.id.trim().is_empty());
+        if self.scripts.is_empty() {
+            let interval = if self.legacy_interval_ms > 0 {
+                self.legacy_interval_ms
+            } else {
+                1000
+            };
+            self.scripts.push(ScriptMeta {
+                id: DEFAULT_SCRIPT_ID.to_string(),
+                name: "默认脚本".to_string(),
+                interval_ms: interval,
+            });
+        }
+        for script in &mut self.scripts {
+            if script.name.trim().is_empty() {
+                script.name = "未命名脚本".to_string();
+            }
+        }
+        if self.active_id.trim().is_empty()
+            || !self
+                .scripts
+                .iter()
+                .any(|script| script.id == self.active_id)
+        {
+            self.active_id = self
+                .scripts
+                .first()
+                .map(|script| script.id.clone())
+                .unwrap_or_else(|| DEFAULT_SCRIPT_ID.to_string());
         }
     }
 }

@@ -31,6 +31,8 @@ const MAX_OPERATIONS: u64 = 200_000;
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ScriptOptions {
+    pub id: String,
+    pub name: String,
     pub source: String,
     pub interval_ms: u64,
 }
@@ -126,6 +128,22 @@ pub fn validate(source: &str) -> Result<(), String> {
         .compile(source)
         .map(|_| ())
         .map_err(|error| format!("脚本语法错误: {error}"))
+}
+
+pub fn new_script_template() -> &'static str {
+    r#"// 新脚本：只在非转发模式运行
+// 钩子：on_open() / on_rx(conn_id, data) / on_timer()
+// 发送：send(data) / send_to(conn_id, data) / send_hex("01 02") / send_text("...")
+// 匹配：match_prefix(data, "01") / match_exact / contains_hex
+// 状态：state_set("key", value) / state_get("key") / state_remove("key")
+// 其它：print("...") / now_ms()
+
+fn on_open() {
+}
+
+fn on_rx(conn_id, data) {
+}
+"#
 }
 
 pub fn default_script() -> &'static str {
@@ -550,6 +568,15 @@ mod tests {
 
     use super::{default_script, parse_hex, validate, ScriptAction, ScriptHost, ScriptOptions};
 
+    fn options(source: &str, interval_ms: u64) -> ScriptOptions {
+        ScriptOptions {
+            id: "main".to_string(),
+            name: "测试脚本".to_string(),
+            source: source.to_string(),
+            interval_ms,
+        }
+    }
+
     #[test]
     fn template_compiles_and_bad_syntax_is_rejected() {
         validate(default_script()).expect("template should compile");
@@ -587,17 +614,16 @@ mod tests {
     fn script_replies_to_matching_rx() {
         let (actions, mut action_rx) = tokio::sync::mpsc::unbounded_channel();
         let mut host = ScriptHost::spawn(
-            ScriptOptions {
-                source: r#"
+            options(
+                r#"
                     fn on_rx(conn_id, data) {
                         if match_prefix(data, "01 03") {
                             send_hex("41 42");
                         }
                     }
-                "#
-                .to_string(),
-                interval_ms: 0,
-            },
+                "#,
+                0,
+            ),
             actions,
         )
         .expect("spawn script");
@@ -610,14 +636,7 @@ mod tests {
     #[test]
     fn compile_error_reaches_the_manager() {
         let (actions, mut action_rx) = tokio::sync::mpsc::unbounded_channel();
-        let mut host = ScriptHost::spawn(
-            ScriptOptions {
-                source: "fn broken(".to_string(),
-                interval_ms: 0,
-            },
-            actions,
-        )
-        .expect("spawn script");
+        let mut host = ScriptHost::spawn(options("fn broken(", 0), actions).expect("spawn script");
         let deadline = Instant::now() + Duration::from_secs(2);
         let mut failed = false;
         while Instant::now() < deadline {
@@ -641,15 +660,14 @@ mod tests {
     fn timer_hook_fires() {
         let (actions, mut action_rx) = tokio::sync::mpsc::unbounded_channel();
         let mut host = ScriptHost::spawn(
-            ScriptOptions {
-                source: r#"
+            options(
+                r#"
                     fn on_timer() {
                         send_hex("01");
                     }
-                "#
-                .to_string(),
-                interval_ms: 100,
-            },
+                "#,
+                100,
+            ),
             actions,
         )
         .expect("spawn script");
@@ -662,15 +680,14 @@ mod tests {
     fn print_becomes_a_notice() {
         let (actions, mut action_rx) = tokio::sync::mpsc::unbounded_channel();
         let mut host = ScriptHost::spawn(
-            ScriptOptions {
-                source: r#"
+            options(
+                r#"
                     fn on_open() {
                         print("hello from script");
                     }
-                "#
-                .to_string(),
-                interval_ms: 0,
-            },
+                "#,
+                0,
+            ),
             actions,
         )
         .expect("spawn script");
@@ -697,8 +714,8 @@ mod tests {
     fn state_survives_between_callbacks() {
         let (actions, mut action_rx) = tokio::sync::mpsc::unbounded_channel();
         let mut host = ScriptHost::spawn(
-            ScriptOptions {
-                source: r#"
+            options(
+                r#"
                     fn on_open() {
                         state_set("count", 0);
                     }
@@ -709,10 +726,9 @@ mod tests {
                             send_hex("02");
                         }
                     }
-                "#
-                .to_string(),
-                interval_ms: 0,
-            },
+                "#,
+                0,
+            ),
             actions,
         )
         .expect("spawn script");
@@ -727,15 +743,14 @@ mod tests {
     fn runtime_error_stops_the_script() {
         let (actions, mut action_rx) = tokio::sync::mpsc::unbounded_channel();
         let mut host = ScriptHost::spawn(
-            ScriptOptions {
-                source: r#"
+            options(
+                r#"
                     fn on_rx(conn_id, data) {
                         throw "boom";
                     }
-                "#
-                .to_string(),
-                interval_ms: 0,
-            },
+                "#,
+                0,
+            ),
             actions,
         )
         .expect("spawn script");

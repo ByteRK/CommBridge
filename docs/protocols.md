@@ -52,7 +52,7 @@ TCP 与 WebSocket 客户端共用同一套退避实现（`transport/reconnect.rs
 | 显示限流 | 超过 6 MiB/s 的显示帧被跳过，原始字节仍在缓冲与日志中，提示 `displayLimited` |
 | 统计 | 串口转发时状态栏只统计串口侧收发；TCP 侧各连接字节在右侧列表；普通模式统计整个通道。速率用 1 秒滑动窗口，1 Hz 刷新 |
 | 日志 | 默认关闭；开启后写入 `data/logs/instance-<pid>-<启动时间戳>/traffic-YYYYMMDD-HHmmss-SSS.log`；时间戳可开关、格式可自定义；队列满丢行不阻塞收发 |
-| 配置 | `data/commbridge.config.json`，原子写入；目录只读时降级为内存配置；发送脚本源码在 `data/scripts/main.rhai` |
+| 配置 | `data/commbridge.config.json`，原子写入；目录只读时降级为内存配置；发送脚本库在 `data/scripts/` |
 
 ## 6. 显示与重放
 
@@ -60,7 +60,7 @@ TCP 与 WebSocket 客户端共用同一套退避实现（`transport/reconnect.rs
 
 串口转发服务端的统计口径：状态栏只统计串口侧字节；TCP 侧每台设备的收/发字节显示在右侧客户端列表里。
 
-发送脚本（Rhai）只在非转发模式启动，源码位于 `data/scripts/main.rhai`，详见 [scripts.md](scripts.md)。
+发送脚本（Rhai）只在非转发模式启动，脚本库文件位于 `data/scripts/<id>.rhai`，详见 [scripts.md](scripts.md)。
 
 ## 7. 平台差异
 

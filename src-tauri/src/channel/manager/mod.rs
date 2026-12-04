@@ -7,7 +7,7 @@ mod handle;
 mod types;
 
 pub use handle::{ManagerCommand, ManagerHandle};
-pub use types::{DataChannel, SendDataRequest, SendResult, StatsEvent};
+pub use types::{DataChannel, ScriptStateEvent, SendDataRequest, SendResult, StatsEvent};
 
 use std::path::Path;
 use std::time::Duration;
@@ -237,6 +237,9 @@ impl ChannelManager {
             ManagerCommand::SetScript { options, reply } => {
                 let result = self.set_script(options);
                 let _ = reply.send(result);
+            }
+            ManagerCommand::GetScriptState { reply } => {
+                let _ = reply.send(Ok(self.script_state()));
             }
         }
     }
@@ -569,16 +572,45 @@ impl ChannelManager {
             Ok(host) => {
                 self.script_host = Some(host);
                 self.script_queue_dropped = false;
+                self.emit_script_state(None);
             }
-            Err(message) => self.emit_notice("error", "script", message, None),
+            Err(message) => {
+                self.emit_script_state(Some(message.clone()));
+                self.emit_notice("error", "script", message, None);
+            }
         }
     }
 
     fn stop_script(&mut self) {
+        let was_running = self.script_host.is_some();
         if let Some(mut host) = self.script_host.take() {
             host.stop();
         }
         self.script_queue_dropped = false;
+        if was_running {
+            self.emit_script_state(None);
+        }
+    }
+
+    fn script_state(&self) -> ScriptStateEvent {
+        let running = self.script_host.is_some();
+        ScriptStateEvent {
+            running,
+            name: if running {
+                self.script_options
+                    .as_ref()
+                    .map(|options| options.name.clone())
+            } else {
+                None
+            },
+            error: None,
+        }
+    }
+
+    fn emit_script_state(&self, error: Option<String>) {
+        let mut state = self.script_state();
+        state.error = error;
+        let _ = self.app.emit("script_state_changed", state);
     }
 
     async fn handle_script_action(&mut self, action: ScriptAction) {
@@ -601,8 +633,9 @@ impl ChannelManager {
                 self.emit_notice(&level, "script", message, None);
             }
             ScriptAction::Failed { message } => {
-                self.emit_notice("error", "script", message, None);
+                self.emit_notice("error", "script", message.clone(), None);
                 self.stop_script();
+                self.emit_script_state(Some(message));
             }
         }
     }

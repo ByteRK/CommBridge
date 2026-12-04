@@ -11,7 +11,7 @@ import ConnectionList from './components/ConnectionList.vue';
 import ForwardPanel from './components/ForwardPanel.vue';
 import LogSettingsDialog from './components/LogSettingsDialog.vue';
 import ReceivePanel from './components/ReceivePanel.vue';
-import ScriptDialog from './components/ScriptDialog.vue';
+import ScriptManagerDialog from './components/ScriptManagerDialog.vue';
 import SendPanel from './components/SendPanel.vue';
 import StatusBar from './components/StatusBar.vue';
 import TitleBar from './components/TitleBar.vue';
@@ -57,23 +57,25 @@ import {
   listLocalAddresses,
   listSerialPorts,
   loadConfig,
-  loadScript,
   onAppNotice,
   onChannelStateChanged,
   onConnectionListChanged,
   onLogStateChanged,
+  onScriptStateChanged,
   onStatsUpdated,
   openChannel,
   pickLogDirectory,
   saveConfig,
-  saveScript,
+  scriptLibrary as fetchScriptLibrary,
+  scriptState as fetchScriptState,
   sendData,
+  setActiveScript,
   setAutoAllowForwardRx,
   setBufferLimit,
   setDisplayFormat,
   setForwardDirection,
   setLogOptions,
-  setScript,
+  setScriptEnabled,
   startLog,
   stopLog,
 } from './services/tauri/channelService';
@@ -94,6 +96,8 @@ import type {
   LineEnding,
   LocalAddress,
   LogState,
+  ScriptLibrary,
+  ScriptState,
   SerialPortInfo,
   SendTarget,
   Theme,
@@ -184,15 +188,10 @@ const bufferLimitError = ref('');
 const bufferDialogVisible = ref(false);
 const logDialogVisible = ref(false);
 
-// Rhai 发送脚本：源码在 data/scripts/main.rhai，配置里只存启用/间隔。
-const scriptVisible = ref(false);
-const scriptSource = ref('');
-const scriptEnabled = ref(false);
-const scriptIntervalMs = ref(1000);
-const scriptPath = ref('');
-const scriptError = ref('');
-const scriptInfo = ref('');
-const scriptBusy = ref(false);
+// 脚本库：当前脚本、启用状态与运行状态。
+const scriptLibrary = ref<ScriptLibrary>({ activeId: '', enabled: false, scripts: [] });
+const scriptState = ref<ScriptState>({ running: false, name: null, error: null });
+const scriptManagerVisible = ref(false);
 
 const serialPorts = ref<SerialPortInfo[]>([]);
 const localAddresses = ref<LocalAddress[]>([]);
@@ -461,8 +460,9 @@ function buildAppConfig(): AppConfig {
       items: group.items.map((item) => ({ ...item })),
     })),
     script: {
-      enabled: scriptEnabled.value,
-      intervalMs: scriptIntervalMs.value,
+      enabled: scriptLibrary.value.enabled,
+      activeId: scriptLibrary.value.activeId,
+      scripts: scriptLibrary.value.scripts.map((script) => ({ ...script })),
     },
   };
 }
@@ -503,8 +503,11 @@ function applyConfig(config: AppConfig): void {
   useSystemTitleBar.value = config.ui.useSystemTitleBar;
   void syncSystemTitleBar(useSystemTitleBar.value);
   autoAllowForwardRx.value = config.ui.autoAllowForwardRx;
-  scriptEnabled.value = config.script.enabled;
-  scriptIntervalMs.value = config.script.intervalMs;
+  scriptLibrary.value = {
+    enabled: config.script.enabled,
+    activeId: config.script.activeId,
+    scripts: config.script.scripts ?? [],
+  };
   bufferLimitMiB.value = config.ui.bufferLimitBytes / MIB_BYTES;
   const widths = config.ui.columnWidthsPx;
   columnWidths.value = [clampLeftColumn(widths[0]), clampRightColumn(widths[1])];
@@ -803,77 +806,52 @@ async function handleForwardRxChange(connectionId: number, enabled: boolean): Pr
 // Rhai 发送脚本（仅非转发模式）
 // ---------------------------------------------------------------------------
 
-function applyScriptView(view: {
-  source: string;
-  enabled: boolean;
-  intervalMs: number;
-  path: string;
-  error: string | null;
-}): void {
-  scriptSource.value = view.source;
-  scriptEnabled.value = view.enabled;
-  scriptIntervalMs.value = view.intervalMs;
-  scriptPath.value = view.path;
-  scriptError.value = view.error ?? '';
+function applyScriptLibrary(library: ScriptLibrary): void {
+  scriptLibrary.value = {
+    enabled: library.enabled,
+    activeId: library.activeId,
+    scripts: library.scripts ?? [],
+  };
 }
 
-/** 启动时加载脚本源码，并把启用状态同步给后端。 */
+async function refreshScriptState(): Promise<void> {
+  try {
+    scriptState.value = await fetchScriptState();
+  } catch {
+    // 状态查询失败不打断界面，事件会继续更新。
+  }
+}
+
+/** 启动时加载脚本库，并把启用状态/当前脚本同步给后端。 */
 async function loadScriptState(): Promise<void> {
   try {
-    const view = await loadScript();
-    applyScriptView(view);
-    await setScript(
-      view.enabled ? { source: view.source, intervalMs: view.intervalMs } : null,
-    );
+    const library = await fetchScriptLibrary();
+    applyScriptLibrary(library);
+    // Pushing enabled state also validates the active source and starts the
+    // script if a channel is already open (normally it is not yet).
+    applyScriptLibrary(await setScriptEnabled(library.enabled));
+    await refreshScriptState();
   } catch (error) {
-    scriptError.value = describeError(error);
-    scriptEnabled.value = false;
-    noticeMessage.value = scriptError.value;
+    noticeMessage.value = describeError(error);
   }
 }
 
-/** 打开弹窗时重新读文件，避免外部编辑后看到旧内容。 */
-async function refreshScriptView(): Promise<void> {
+async function handleScriptChange(id: string): Promise<void> {
   try {
-    const view = await loadScript();
-    applyScriptView(view);
+    applyScriptLibrary(await setActiveScript(id));
+    await refreshScriptState();
   } catch (error) {
-    scriptError.value = describeError(error);
+    noticeMessage.value = describeError(error);
   }
 }
 
-function openScriptDialog(): void {
-  scriptInfo.value = '';
-  scriptVisible.value = true;
-  void refreshScriptView();
+function openScriptManager(): void {
+  scriptManagerVisible.value = true;
 }
 
-async function handleScriptSave(request: {
-  source: string;
-  enabled: boolean;
-  intervalMs: number;
-}): Promise<void> {
-  if (scriptBusy.value) {
-    return;
-  }
-  scriptBusy.value = true;
-  scriptError.value = '';
-  scriptInfo.value = '';
-  try {
-    const view = await saveScript(request);
-    applyScriptView(view);
-    if (view.error) {
-      scriptError.value = view.error;
-      return;
-    }
-    scriptInfo.value = '已保存并应用';
-    noticeMessage.value = request.enabled ? '脚本已启用' : '脚本已保存（未启用）';
-    scriptVisible.value = false;
-  } catch (error) {
-    scriptError.value = describeError(error);
-  } finally {
-    scriptBusy.value = false;
-  }
+function handleScriptLibraryChange(library: ScriptLibrary): void {
+  applyScriptLibrary(library);
+  void refreshScriptState();
 }
 
 // ---------------------------------------------------------------------------
@@ -1443,6 +1421,12 @@ async function registerEvents(): Promise<void> {
         logError.value = '';
       }
     }),
+    await onScriptStateChanged((payload) => {
+      scriptState.value = payload;
+      if (payload.error) {
+        noticeMessage.value = payload.error;
+      }
+    }),
   );
 }
 
@@ -1559,20 +1543,6 @@ onUnmounted(() => {
         <input type="checkbox" :checked="showHexOffset" @change="handleOffsetChange" />
         HEX 偏移
       </label>
-      <button
-        type="button"
-        class="ghost small"
-        :class="{ active: scriptEnabled }"
-        :disabled="forwardMode !== 'off'"
-        v-tip="
-          forwardMode === 'off'
-            ? 'Rhai 发送脚本：定时发送与收到指定命令自动回复'
-            : '转发模式下脚本不启用，请先关闭串口转发'
-        "
-        @click="openScriptDialog"
-      >
-        脚本{{ scriptEnabled ? ' ●' : '' }}
-      </button>
       <span class="divider" />
       <label class="toolbar-item">
         字号
@@ -1685,12 +1655,20 @@ onUnmounted(() => {
           :info="sendInfo"
           :auto-send-enabled="autoSendEnabled"
           :auto-send-interval-ms="autoSendIntervalMs"
+          :scripts="scriptLibrary.scripts"
+          :active-script-id="scriptLibrary.activeId"
+          :script-enabled="scriptLibrary.enabled"
+          :script-running="scriptState.running"
+          :script-name="scriptState.name"
+          :script-available="forwardMode === 'off'"
           @content-change="handleContentChange"
           @line-ending-change="lineEnding = $event"
           @target-change="handleTargetChange"
           @send="handleSend"
           @auto-send-toggle="handleAutoSendToggle"
           @auto-send-interval-change="handleAutoSendIntervalChange"
+          @script-manage="openScriptManager"
+          @script-change="handleScriptChange"
         />
       </section>
 
@@ -1776,6 +1754,8 @@ onUnmounted(() => {
       :config-path="configPath"
       :forward-active="forwardActive"
       :forward-state="forwardState"
+      :script-running="scriptState.running"
+      :script-name="scriptState.name"
       :log-state="logState"
       @open-buffer-settings="openBufferDialog"
       @open-log-settings="openLogDialog"
@@ -1817,17 +1797,12 @@ onUnmounted(() => {
       @format-change="handleLogFormatInput"
     />
 
-    <ScriptDialog
-      v-if="scriptVisible"
-      :source="scriptSource"
-      :enabled="scriptEnabled"
-      :interval-ms="scriptIntervalMs"
-      :path="scriptPath"
-      :error="scriptError"
-      :info="scriptInfo"
-      :busy="scriptBusy"
-      @close="scriptVisible = false"
-      @save="handleScriptSave"
+    <ScriptManagerDialog
+      v-if="scriptManagerVisible"
+      :library="scriptLibrary"
+      :state="scriptState"
+      @close="scriptManagerVisible = false"
+      @library-change="handleScriptLibraryChange"
     />
   </div>
 </template>

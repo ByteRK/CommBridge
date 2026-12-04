@@ -3,6 +3,7 @@
 use tokio::sync::{mpsc, oneshot};
 
 use crate::channel::manager::types::{DataChannel, SendDataRequest, SendResult, StatsEvent};
+use crate::channel::manager::ScriptStateEvent;
 use crate::channel::session::ChannelSnapshot;
 use crate::error::AppError;
 use crate::logging::{LogOptions, LogState};
@@ -69,6 +70,9 @@ pub enum ManagerCommand {
     SetScript {
         options: Option<ScriptOptions>,
         reply: oneshot::Sender<Result<(), AppError>>,
+    },
+    GetScriptState {
+        reply: oneshot::Sender<Result<ScriptStateEvent, AppError>>,
     },
     GetStats {
         reply: oneshot::Sender<Result<StatsEvent, AppError>>,
@@ -273,6 +277,16 @@ impl ManagerHandle {
             ManagerCommand::SetScript { options, reply },
             receiver,
             "设置脚本无响应",
+        )
+        .await
+    }
+
+    pub async fn script_state(&self) -> Result<ScriptStateEvent, AppError> {
+        let (reply, receiver) = oneshot::channel();
+        self.request(
+            ManagerCommand::GetScriptState { reply },
+            receiver,
+            "获取脚本状态无响应",
         )
         .await
     }

@@ -119,15 +119,27 @@ async fn script_reply(exe: &PathBuf, args: &[String]) -> Result<()> {
     let saved = app
         .invoke(
             "save_script",
-            json!({ "request": { "source": source, "enabled": true, "intervalMs": 0 } }),
+            json!({ "request": { "id": "main", "name": "冒烟脚本", "source": source, "intervalMs": 0 } }),
         )
         .await?;
-    if saved["enabled"].as_bool() != Some(true) {
-        return Err(format!("save_script did not enable the script: {saved}").into());
+    if saved["name"].as_str() != Some("冒烟脚本") {
+        return Err(format!("save_script did not return the saved script: {saved}").into());
     }
-    let loaded = app.invoke("load_script", json!({})).await?;
-    if !loaded["source"].as_str().unwrap_or_default().contains("match_prefix") {
-        return Err(format!("load_script did not return the saved source: {loaded}").into());
+    let library = app
+        .invoke("set_script_enabled", json!({ "enabled": true }))
+        .await?;
+    if library["enabled"].as_bool() != Some(true) {
+        return Err(format!("set_script_enabled failed: {library}").into());
+    }
+    let loaded = app
+        .invoke("script_detail", json!({ "id": "main" }))
+        .await?;
+    if !loaded["source"]
+        .as_str()
+        .unwrap_or_default()
+        .contains("match_prefix")
+    {
+        return Err(format!("script_detail did not return the saved source: {loaded}").into());
     }
     app.open_channel(json!({
         "kind": "tcpServer",
@@ -135,6 +147,11 @@ async fn script_reply(exe: &PathBuf, args: &[String]) -> Result<()> {
         "listenPort": port,
     }))
     .await?;
+    sleep(Duration::from_millis(300)).await;
+    let state = app.invoke("script_state", json!({})).await?;
+    if state["running"].as_bool() != Some(true) {
+        return Err(format!("script did not start: {state}").into());
+    }
     sleep(Duration::from_millis(300)).await;
 
     let mut client = TcpStream::connect(("127.0.0.1", port)).await?;
@@ -150,8 +167,49 @@ async fn script_reply(exe: &PathBuf, args: &[String]) -> Result<()> {
     }
 
     app.close_channel().await?;
+    sleep(Duration::from_millis(100)).await;
+    let stopped = app.invoke("script_state", json!({})).await?;
+    if stopped["running"].as_bool() == Some(true) {
+        return Err(format!("script still running after close: {stopped}").into());
+    }
+
+    // Exercise the management commands: create, switch, delete.
+    let created = app
+        .invoke(
+            "create_script",
+            json!({ "request": { "name": "冒烟副本", "source": "", "intervalMs": 1000 } }),
+        )
+        .await?;
+    let created_id = created["id"]
+        .as_str()
+        .ok_or("create_script did not return an id")?
+        .to_string();
+    let mut managed = app.invoke("script_library", json!({})).await?;
+    if managed["scripts"].as_array().map(|list| list.len()).unwrap_or(0) < 2 {
+        return Err(format!("create_script did not add a library entry: {managed}").into());
+    }
+    app.invoke("set_active_script", json!({ "id": created_id }))
+        .await?;
+    let after_delete = app
+        .invoke("delete_script", json!({ "id": created_id }))
+        .await?;
+    if !after_delete["scripts"]
+        .as_array()
+        .map(|list| list.iter().all(|script| script["id"].as_str() != Some(created_id.as_str())))
+        .unwrap_or(false)
+    {
+        return Err(format!("delete_script did not remove the entry: {after_delete}").into());
+    }
+    managed = app.invoke("script_library", json!({})).await?;
+
+    let disabled = app
+        .invoke("set_script_enabled", json!({ "enabled": false }))
+        .await?;
+    if disabled["enabled"].as_bool() != Some(false) {
+        return Err(format!("set_script_enabled(false) failed: {disabled}").into());
+    }
     app.kill()?;
-    emit(json!({ "scenario": "script-reply", "reply_hex": "41 42" }));
+    emit(json!({ "scenario": "script-reply", "reply_hex": "41 42", "library": managed }));
     Ok(())
 }
 

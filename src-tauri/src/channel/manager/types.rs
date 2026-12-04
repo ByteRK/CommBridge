@@ -55,3 +55,11 @@ pub struct AppNoticeEvent {
     pub code: String,
     pub message: String,
 }
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScriptStateEvent {
+    pub running: bool,
+    pub name: Option<String>,
+    pub error: Option<String>,
+}
