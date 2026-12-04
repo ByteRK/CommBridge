@@ -1,0 +1,56 @@
+/*
+ * Font Awesome Pro 7.3.1 —— 只收录本应用用到的图标定义。
+ * 许可证：Font Awesome Pro（商业许可，见 https://fontawesome.com/license）。
+ * 完整图标表与各风格样式见 FA 分发包的 css/all.css；此处按需摘录，避免引入 170KB 的全量规则。
+ *
+ * 用法：<span class="icon icon-xmark" aria-hidden="true" />（图标是纯装饰，语义由 aria-label / 可见文字承担）
+ * 需要与文字并排时给按钮加 .has-icon（见 components.css），保证 1em 宽度与 6px 间距。
+ */
+@font-face {
+  font-family: "Font Awesome 7 Pro";
+  font-style: normal;
+  font-weight: 900;
+  font-display: block;
+  src: url("../assets/fontawesome/fa-solid-900.woff2") format("woff2");
+}
+
+/* 图标基类：固定 1em 宽、行高 1、随字号缩放，避免不同字形导致的宽度抖动。 */
+.icon {
+  display: inline-block;
+  flex: none;
+  width: 1em;
+  font-family: "Font Awesome 7 Pro";
+  font-style: normal;
+  font-weight: 900;
+  line-height: 1;
+  text-align: center;
+  speak: never;
+  -webkit-font-smoothing: antialiased;
+  /* 实心图标视觉重心略低，补偿后可与非图标文字基线对齐。 */
+  transform: translateY(0.02em);
+}
+
+.icon::before {
+  content: var(--fa, "");
+}
+
+/* 窗口控制（自绘标题栏）。 */
+.icon-window-minimize { --fa: "\f2d1"; }
+.icon-window-maximize { --fa: "\f2d0"; }
+.icon-window-restore { --fa: "\f2d2"; }
+.icon-xmark { --fa: "\f00d"; }
+
+/* 下拉箭头与选中勾。 */
+.icon-chevron-down { --fa: "\f078"; }
+.icon-check { --fa: "\f00c"; }
+
+/* 外观三态。 */
+.icon-circle-half-stroke { --fa: "\f042"; }
+.icon-sun { --fa: "\f185"; }
+.icon-moon { --fa: "\f186"; }
+
+/* 增删与排序。 */
+.icon-plus { --fa: "\2b"; }
+.icon-arrow-up { --fa: "\f062"; }
+.icon-arrow-down { --fa: "\f063"; }
+.icon-down-to-line { --fa: "\f34a"; }

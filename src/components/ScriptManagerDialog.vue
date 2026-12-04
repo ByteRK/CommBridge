@@ -293,7 +293,6 @@ onMounted(() => {
           <button
             type="button"
             class="ghost small"
-            v-tip="'查看 Rhai 基本语法与官方文档入口'"
             @click="guideVisible = true"
           >
             编写指引
@@ -339,7 +338,7 @@ onMounted(() => {
           <code>state_get</code>、<code>print</code>、<code>now_ms</code>。
         </p>
 
-        <p v-if="error" class="error" v-tip="error">{{ error }}</p>
+        <p v-if="error" class="error">{{ error }}</p>
         <p v-else-if="info" class="info">{{ info }}</p>
       </section>
 

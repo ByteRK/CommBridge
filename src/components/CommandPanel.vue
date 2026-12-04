@@ -150,6 +150,8 @@ function sendNow(item: CommandItem, event: MouseEvent): void {
   align-items: stretch;
   gap: 2px;
   min-width: 0;
+  /* 1~2px 内缩：整行高亮与文字之间留出呼吸空间，行宽不变。 */
+  padding: 1px 2px;
   border: 1px solid transparent;
   border-radius: var(--radius-sm);
 }
@@ -170,6 +172,12 @@ function sendNow(item: CommandItem, event: MouseEvent): void {
   border-radius: var(--radius-sm);
   background: transparent;
   text-align: left;
+}
+
+/* 整行高亮只由 .command-row 负责：按钮自身悬停时保持透明，
+   否则会吃到全局 button:hover 的底色，出现左半截亮一档的割裂。 */
+.command-main:hover:not(:disabled) {
+  background: transparent;
 }
 
 /* 有备注时：备注为主标题（大），指令内容降为副标题（小）。 */

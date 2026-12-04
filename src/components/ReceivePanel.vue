@@ -412,12 +412,12 @@ function blockClass(block: DisplayBlock): Record<string, boolean> {
       <span class="head-actions">
         <button
           v-if="followPaused"
-          class="ghost small follow-btn"
-          v-tip="'回到底部并恢复自动跟随'"
+          class="ghost small follow-btn has-icon"
           aria-label="回到底部并恢复自动跟随"
           @click="resumeFollow"
         >
-          回到底部 ↓
+          <span class="icon icon-down-to-line" aria-hidden="true" />
+          回到底部
         </button>
         <button class="ghost small" aria-label="清空接收窗口" @click="emit('clear')">清空</button>
       </span>

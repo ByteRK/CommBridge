@@ -221,13 +221,12 @@ onUnmounted(() => {
             type="button"
             class="ghost small maximize"
             :aria-label="maximized ? '还原弹窗' : '放大弹窗'"
-            v-tip="maximized ? '还原到之前的尺寸' : '放大到接近全屏'"
             @click="toggleMaximize"
           >
             {{ maximized ? '还原' : '放大' }}
           </button>
           <button type="button" class="ghost small close" aria-label="关闭弹窗" @click="emit('close')">
-            ✕
+            <span class="icon icon-xmark" aria-hidden="true" />
           </button>
         </header>
 

@@ -84,7 +84,7 @@ function handleFormatInput(event: Event): void {
         />
       </label>
 
-      <p v-if="visibleError" class="error" v-tip="visibleError">{{ visibleError }}</p>
+      <p v-if="visibleError" class="error">{{ visibleError }}</p>
       <p v-else-if="!persistenceEnabled" class="hint">配置目录不可写，日志选项仅本次有效。</p>
     </div>
 

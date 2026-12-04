@@ -68,7 +68,7 @@ const configText = computed(() =>
 
 <template>
   <footer class="status-bar">
-    <span class="status-state" :data-state="state" v-tip="channelStateLabel(state)">
+    <span class="status-state" :data-state="state">
       <span class="state-icon">{{ channelStateIcon(state) }}</span>
       {{ channelStateLabel(state) }}
     </span>
@@ -91,20 +91,12 @@ const configText = computed(() =>
       </span>
     </button>
     <span v-if="supportsConnections">连接 {{ connectionCount }}</span>
-    <span
-      v-if="scriptRunning"
-      class="script-status"
-      v-tip="`脚本正在运行${scriptName ? `：${scriptName}` : ''}`"
-    >
+    <span v-if="scriptRunning" class="script-status">
       <span class="state-icon">●</span> 脚本 运行中
     </span>
     <template v-if="forwardActive">
       <span class="sep" />
-      <span
-        class="fwd-status"
-        :data-state="forwardState"
-        v-tip="`转发通道：${channelStateLabel(forwardState)}`"
-      >
+      <span class="fwd-status" :data-state="forwardState">
         <span class="state-icon">{{ channelStateIcon(forwardState) }}</span> FWD
         {{ channelStateLabel(forwardState) }}
       </span>

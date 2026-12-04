@@ -165,31 +165,33 @@ function save(): void {
         <p v-else class="muted empty">还没有分组</p>
 
         <div class="group-actions">
-          <button type="button" class="ghost small" @click="addGroup">＋ 新增分组</button>
+          <button type="button" class="ghost small has-icon" @click="addGroup">
+            <span class="icon icon-plus" aria-hidden="true" />
+            新增分组
+          </button>
           <div class="move-row">
             <button
               type="button"
               class="ghost small"
               :disabled="!selectedGroup"
-              v-tip="'分组上移'"
+              aria-label="分组上移"
               @click="moveSelectedGroup(-1)"
             >
-              ↑
+              <span class="icon icon-arrow-up" aria-hidden="true" />
             </button>
             <button
               type="button"
               class="ghost small"
               :disabled="!selectedGroup"
-              v-tip="'分组下移'"
+              aria-label="分组下移"
               @click="moveSelectedGroup(1)"
             >
-              ↓
+              <span class="icon icon-arrow-down" aria-hidden="true" />
             </button>
             <button
               type="button"
               class="danger small"
               :disabled="!selectedGroup"
-              v-tip="'删除分组'"
               @click="removeSelectedGroup"
             >
               删除
@@ -207,7 +209,10 @@ function save(): void {
 
           <div class="column-head">
             <span>指令</span>
-            <button type="button" class="ghost small" @click="addItem">＋ 新增指令</button>
+            <button type="button" class="ghost small has-icon" @click="addItem">
+              <span class="icon icon-plus" aria-hidden="true" />
+              新增指令
+            </button>
           </div>
 
           <p v-if="items.length === 0" class="muted empty">暂无指令</p>
@@ -220,21 +225,21 @@ function save(): void {
                   type="button"
                   class="ghost small"
                   :disabled="index === 0"
-                  v-tip="'上移'"
+                  aria-label="指令上移"
                   @click="moveItem(item, -1)"
                 >
-                  ↑
+                  <span class="icon icon-arrow-up" aria-hidden="true" />
                 </button>
                 <button
                   type="button"
                   class="ghost small"
                   :disabled="index === items.length - 1"
-                  v-tip="'下移'"
+                  aria-label="指令下移"
                   @click="moveItem(item, 1)"
                 >
-                  ↓
+                  <span class="icon icon-arrow-down" aria-hidden="true" />
                 </button>
-                <button type="button" class="danger small" v-tip="'删除指令'" @click="removeItem(item)">
+                <button type="button" class="danger small" @click="removeItem(item)">
                   删除
                 </button>
               </div>

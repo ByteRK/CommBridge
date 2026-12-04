@@ -109,7 +109,6 @@ function handleAutoAllowRxChange(event: Event): void {
           class="ghost small"
           :class="{ active: isBroadcast }"
           :disabled="!supportsConnections"
-          v-tip="'把发送目标切换为“全部连接”'"
           @click="toggleBroadcast"
         >
           全部连接
@@ -177,7 +176,6 @@ function handleAutoAllowRxChange(event: Event): void {
             class="ghost small"
             :class="{ active: isTarget(connection.id) }"
             :disabled="!isOpen"
-            v-tip="'把发送目标设为该连接'"
             @click="selectTarget(connection.id)"
           >
             发送到此处

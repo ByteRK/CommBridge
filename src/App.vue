@@ -252,6 +252,13 @@ const resolvedTheme = computed<'dark' | 'light'>(() => {
   return theme.value;
 });
 const themeLabel = computed(() => THEME_LABELS[theme.value]);
+/** 外观三态图标：与文字标签一起表示当前值，避免只靠文案区分。 */
+const themeIcon = computed(() => {
+  if (theme.value === 'system') {
+    return 'icon-circle-half-stroke';
+  }
+  return theme.value === 'dark' ? 'icon-moon' : 'icon-sun';
+});
 /** 按钮可见文案与悬浮提示共用；说明当前外观值。 */
 const themeTip = computed(() => `外观：${themeLabel.value}（点击切换）`);
 
@@ -1614,11 +1621,11 @@ onUnmounted(() => {
         />
       </label>
       <button
-        class="ghost small"
+        class="ghost small has-icon"
         :aria-label="themeTip"
-        v-tip="themeTip"
         @click="toggleTheme"
       >
+        <span class="icon" :class="themeIcon" aria-hidden="true" />
         {{ themeLabel }}
       </button>
       <label class="toolbar-check" v-tip="'关闭时使用自绘无边框标题栏'">
@@ -1636,7 +1643,6 @@ onUnmounted(() => {
         :class="{ active: leftPanelVisible }"
         :aria-pressed="leftPanelVisible"
         aria-label="显示或隐藏左栏"
-        v-tip="'显示/隐藏左栏'"
         @click="toggleLeftPanel"
       >
         左栏
@@ -1646,7 +1652,6 @@ onUnmounted(() => {
         :class="{ active: effectiveRightVisible }"
         :aria-pressed="effectiveRightVisible"
         :aria-label="isCompact ? '打开或关闭右栏抽屉' : '显示或隐藏右栏'"
-        v-tip="isCompact ? '右栏抽屉（窄窗口）' : '显示/隐藏右栏'"
         @click="toggleRightPanel"
       >
         {{ isCompact ? '右栏抽屉' : '右栏' }}
@@ -1655,7 +1660,7 @@ onUnmounted(() => {
       <span
         class="state-pill"
         :data-state="channelState"
-        v-tip="channelError || channelStateLabel(channelState)"
+        v-tip="channelError || undefined"
       >
         <span class="state-icon">{{ channelStateIcon(channelState) }}</span>
         {{ channelStateLabel(channelState) }}
@@ -1906,15 +1911,17 @@ onUnmounted(() => {
   display: flex;
   align-items: baseline;
   gap: 5px;
-  padding: 0;
+  /* 与自绘标题栏的品牌入口一致：悬停高亮留出内边距，负外边距保持左对齐。 */
+  padding: 3px 8px;
+  margin-left: -8px;
   border: 0;
+  border-radius: var(--radius-sm);
   background: transparent;
   font: inherit;
 }
 
-.brand:hover .brand-name {
-  text-decoration: underline;
-  text-underline-offset: 2px;
+.brand:hover {
+  background: var(--color-hover);
 }
 
 .brand:focus-visible {

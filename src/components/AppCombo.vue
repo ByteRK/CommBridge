@@ -301,16 +301,7 @@ onBeforeUnmount(stopListening);
       @mousedown.prevent
       @click="toggleMenu"
     >
-      <svg viewBox="0 0 10 6" width="9" height="6" aria-hidden="true">
-        <path
-          d="M1 1l4 4 4-4"
-          fill="none"
-          stroke="currentColor"
-          stroke-width="1.4"
-          stroke-linecap="round"
-          stroke-linejoin="round"
-        />
-      </svg>
+      <span class="icon icon-chevron-down" aria-hidden="true" />
     </button>
 
     <Teleport to="body">
@@ -336,22 +327,11 @@ onBeforeUnmount(stopListening);
           @click="choose(option)"
         >
           <span>{{ option.label }}</span>
-          <svg
+          <span
             v-if="option.value === modelValue"
-            viewBox="0 0 12 12"
-            width="12"
-            height="12"
+            class="icon icon-check"
             aria-hidden="true"
-          >
-            <path
-              d="M2 6.2 4.8 9 10 3.2"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="1.6"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-            />
-          </svg>
+          />
         </div>
       </div>
     </Teleport>
@@ -468,6 +448,14 @@ onBeforeUnmount(stopListening);
 
 .combo-option.is-selected {
   color: var(--color-accent);
+}
+
+.combo-toggle .icon {
+  font-size: 10px;
+}
+
+.combo-option .icon {
+  font-size: 12px;
 }
 
 @keyframes combo-menu-in {

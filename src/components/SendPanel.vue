@@ -437,9 +437,9 @@ onBeforeUnmount(() => {
   <section class="send-panel">
     <div class="panel-head send-head">
       <h3>发送</h3>
-      <span v-if="hexHint" class="head-status error hex-hint" v-tip="hexHintDetail">{{ hexHint }}</span>
-      <span v-else-if="error" class="head-status error" v-tip="error">{{ error }}</span>
-      <span v-else-if="info" class="head-status info" v-tip="info">{{ info }}</span>
+      <span v-if="hexHint" class="head-status error hex-hint">{{ hexHint }}</span>
+      <span v-else-if="error" class="head-status error">{{ error }}</span>
+      <span v-else-if="info" class="head-status info">{{ info }}</span>
       <span v-else-if="!isOpen" class="head-status muted">通道未打开</span>
       <span v-else class="head-status" />
       <span class="send-meta">
@@ -454,7 +454,7 @@ onBeforeUnmount(() => {
             @update:model-value="handleLineEndingChange"
           />
         </label>
-        <label class="option option-target" v-tip="`发送目标：${targetText}`">
+        <label class="option option-target">
           目标
           <AppSelect
             class="target-select"
@@ -465,7 +465,7 @@ onBeforeUnmount(() => {
             @update:model-value="handleTargetChange"
           />
         </label>
-        <span class="format-tag" v-tip="`当前格式：${formatLabel(format)}`">
+        <span class="format-tag">
           {{ formatLabel(format) }}
         </span>
       </span>
@@ -524,11 +524,7 @@ onBeforeUnmount(() => {
             />
             启用
           </label>
-          <span
-            v-if="scriptRunning"
-            class="script-running"
-            v-tip="`脚本正在运行${scriptName ? `：${scriptName}` : ''}`"
-          >
+          <span v-if="scriptRunning" class="script-running">
             ● 运行中
           </span>
         </span>

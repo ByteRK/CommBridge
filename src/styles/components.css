@@ -30,6 +30,13 @@
   background: var(--color-panel-alt);
 }
 
+/* 图标 + 文字的按钮：1em 图标与文字之间留 6px，整体水平居中。 */
+.has-icon {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
 /* 列表为空时的占位文案。 */
 .empty {
   margin: 0;
