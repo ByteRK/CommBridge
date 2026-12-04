@@ -179,6 +179,10 @@ watch(
   <section class="send-panel">
     <div class="panel-head send-head">
       <h3>发送</h3>
+      <span v-if="error" class="head-status error" v-tip="error">{{ error }}</span>
+      <span v-else-if="info" class="head-status info" v-tip="info">{{ info }}</span>
+      <span v-else-if="!isOpen" class="head-status muted">通道未打开</span>
+      <span v-else class="head-status" />
       <span class="send-meta">
         <label class="option">
           行尾
@@ -222,8 +226,7 @@ watch(
     />
 
     <div class="send-footer">
-      <div class="footer-row script-row">
-        <span class="script-group">
+      <span class="script-group">
           <button
             type="button"
             class="ghost small script-button"
@@ -292,17 +295,9 @@ watch(
         />
         <span class="interval-unit">ms</span>
         <span class="spacer" />
-      </div>
-
-      <div class="footer-row submit-row">
-        <span v-if="error" class="error submit-status" v-tip="error">{{ error }}</span>
-        <span v-else-if="info" class="send-info submit-status" v-tip="info">{{ info }}</span>
-        <span v-else-if="!isOpen" class="muted submit-status">通道未打开</span>
-        <span v-else class="spacer" />
         <button class="primary send-button" :disabled="isSending || !isOpen" @click="requestSend">
           {{ isSending ? '发送中…' : '发送（Ctrl+Enter）' }}
         </button>
-      </div>
     </div>
   </section>
 </template>
@@ -310,7 +305,7 @@ watch(
 <style scoped>
 .send-panel {
   display: flex;
-  flex: 0 0 214px;
+  flex: 0 0 200px;
   flex-direction: column;
   min-height: 0;
   border-top: 1px solid var(--color-border);
@@ -322,9 +317,30 @@ watch(
   border-bottom: 1px solid var(--color-border);
 }
 
+.head-status {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  font-size: var(--font-size-small);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.head-status.error {
+  color: var(--color-danger);
+}
+
+.head-status.info {
+  color: var(--color-success);
+}
+
+.head-status.muted {
+  color: var(--color-text-muted);
+}
+
 .send-meta {
   display: flex;
-  flex: 1;
+  flex: none;
   align-items: center;
   justify-content: flex-end;
   gap: var(--space-2);
@@ -348,17 +364,11 @@ watch(
 
 .send-footer {
   display: flex;
-  flex-direction: column;
-  gap: 4px;
-  padding: 4px var(--space-2) 6px;
-  border-top: 1px solid var(--color-border);
-}
-
-.footer-row {
-  display: flex;
   align-items: center;
   gap: var(--space-2);
-  min-width: 0;
+  min-height: 30px;
+  padding: 3px var(--space-2) 5px;
+  border-top: 1px solid var(--color-border);
 }
 
 .footer-sep {
@@ -366,10 +376,6 @@ watch(
   width: 1px;
   height: 14px;
   background: var(--color-border);
-}
-
-.submit-row {
-  min-height: 24px;
 }
 
 .format-tag {
@@ -450,19 +456,6 @@ watch(
   margin-left: -2px;
   color: var(--color-text-muted);
   font-size: var(--font-size-2xs);
-}
-
-.submit-status {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.send-info {
-  color: var(--color-success);
-  font-size: var(--font-size-small);
 }
 
 .send-button {
