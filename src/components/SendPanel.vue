@@ -222,78 +222,87 @@ watch(
     />
 
     <div class="send-footer">
-      <span class="script-group">
-        <button
-          type="button"
-          class="ghost small script-button"
-          :class="{ active: scriptEnabled }"
-          :disabled="!scriptAvailable"
-          v-tip="
-            scriptAvailable
-              ? '管理脚本库：新建、编辑、删除、启用与切换当前脚本'
-              : '转发模式下脚本不启用，请先关闭串口转发'
-          "
-          @click="emit('script-manage')"
-        >
-          脚本
-        </button>
-        <AppSelect
-          class="script-select"
-          compact
-          :model-value="activeScriptId"
-          :options="scriptOptions"
-          :disabled="!scriptAvailable || scripts.length === 0"
-          aria-label="当前脚本"
-          @update:model-value="handleScriptChange"
-        />
-        <label
-          class="script-enable"
-          v-tip="scriptAvailable ? '启用或停止当前脚本（主界面直接启停）' : '转发模式下脚本不启用'"
-        >
+      <div class="footer-row script-row">
+        <span class="script-group">
+          <button
+            type="button"
+            class="ghost small script-button"
+            :class="{ active: scriptEnabled }"
+            :disabled="!scriptAvailable"
+            v-tip="
+              scriptAvailable
+                ? '管理脚本库：新建、编辑、删除、启用与切换当前脚本'
+                : '转发模式下脚本不启用，请先关闭串口转发'
+            "
+            @click="emit('script-manage')"
+          >
+            脚本
+          </button>
+          <AppSelect
+            class="script-select"
+            compact
+            :model-value="activeScriptId"
+            :options="scriptOptions"
+            :disabled="!scriptAvailable || scripts.length === 0"
+            aria-label="当前脚本"
+            @update:model-value="handleScriptChange"
+          />
+          <label
+            class="script-enable"
+            v-tip="scriptAvailable ? '启用或停止当前脚本（主界面直接启停）' : '转发模式下脚本不启用'"
+          >
+            <input
+              type="checkbox"
+              :checked="scriptEnabled"
+              :disabled="!scriptAvailable || scripts.length === 0"
+              aria-label="启用脚本"
+              @change="handleScriptEnabledToggle"
+            />
+            启用
+          </label>
+          <span
+            v-if="scriptRunning"
+            class="script-running"
+            v-tip="`脚本正在运行${scriptName ? `：${scriptName}` : ''}`"
+          >
+            ● 运行中
+          </span>
+        </span>
+
+        <span class="footer-sep" aria-hidden="true" />
+
+        <label class="auto-send" v-tip="'按固定间隔自动发送当前内容，关闭通道时自动停止'">
           <input
             type="checkbox"
-            :checked="scriptEnabled"
-            :disabled="!scriptAvailable || scripts.length === 0"
-            aria-label="启用脚本"
-            @change="handleScriptEnabledToggle"
+            :checked="autoSendEnabled"
+            aria-label="自动定时发送"
+            @change="handleAutoSendToggle"
           />
-          启用
+          定时
         </label>
-        <span
-          v-if="scriptRunning"
-          class="script-running"
-          v-tip="`脚本正在运行${scriptName ? `：${scriptName}` : ''}`"
-        >
-          ● 运行中
-        </span>
-      </span>
-      <label class="auto-send" v-tip="'按固定间隔自动发送当前内容，关闭通道时自动停止'">
         <input
-          type="checkbox"
-          :checked="autoSendEnabled"
-          aria-label="自动定时发送"
-          @change="handleAutoSendToggle"
+          class="interval-input"
+          type="number"
+          min="100"
+          step="100"
+          :value="autoSendIntervalMs"
+          :disabled="!autoSendEnabled"
+          aria-label="定时发送间隔（毫秒）"
+          @change="handleAutoSendInterval"
         />
-        定时
-      </label>
-      <input
-        class="interval-input"
-        type="number"
-        min="100"
-        step="100"
-        :value="autoSendIntervalMs"
-        :disabled="!autoSendEnabled"
-        aria-label="定时发送间隔（毫秒）"
-        @change="handleAutoSendInterval"
-      />
-      <span class="interval-unit">ms</span>
-      <span v-if="error" class="error submit-status" v-tip="error">{{ error }}</span>
-      <span v-else-if="info" class="send-info submit-status" v-tip="info">{{ info }}</span>
-      <span v-else-if="!isOpen" class="muted submit-status">通道未打开</span>
-      <span v-else class="spacer" />
-      <button class="primary send-button" :disabled="isSending || !isOpen" @click="requestSend">
-        {{ isSending ? '发送中…' : '发送（Ctrl+Enter）' }}
-      </button>
+        <span class="interval-unit">ms</span>
+        <span class="spacer" />
+      </div>
+
+      <div class="footer-row submit-row">
+        <span v-if="error" class="error submit-status" v-tip="error">{{ error }}</span>
+        <span v-else-if="info" class="send-info submit-status" v-tip="info">{{ info }}</span>
+        <span v-else-if="!isOpen" class="muted submit-status">通道未打开</span>
+        <span v-else class="spacer" />
+        <button class="primary send-button" :disabled="isSending || !isOpen" @click="requestSend">
+          {{ isSending ? '发送中…' : '发送（Ctrl+Enter）' }}
+        </button>
+      </div>
     </div>
   </section>
 </template>
@@ -301,7 +310,7 @@ watch(
 <style scoped>
 .send-panel {
   display: flex;
-  flex: 0 0 196px;
+  flex: 0 0 214px;
   flex-direction: column;
   min-height: 0;
   border-top: 1px solid var(--color-border);
@@ -339,11 +348,28 @@ watch(
 
 .send-footer {
   display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 4px var(--space-2) 6px;
+  border-top: 1px solid var(--color-border);
+}
+
+.footer-row {
+  display: flex;
   align-items: center;
   gap: var(--space-2);
-  min-height: 30px;
-  padding: 3px var(--space-2) 5px;
-  border-top: 1px solid var(--color-border);
+  min-width: 0;
+}
+
+.footer-sep {
+  flex: none;
+  width: 1px;
+  height: 14px;
+  background: var(--color-border);
+}
+
+.submit-row {
+  min-height: 24px;
 }
 
 .format-tag {
@@ -382,7 +408,7 @@ watch(
 }
 
 .script-select {
-  width: 96px;
+  width: 92px;
 }
 
 .script-running {
