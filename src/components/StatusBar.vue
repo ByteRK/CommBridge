@@ -9,9 +9,6 @@ import {
 
 const props = defineProps<{
   stats: ChannelStats;
-  state: ChannelState;
-  connectionCount: number;
-  supportsConnections: boolean;
   persistenceEnabled: boolean;
   /** 配置文件路径，用于“配置：已持久化”的悬浮说明。 */
   configPath: string;
@@ -68,11 +65,6 @@ const configText = computed(() =>
 
 <template>
   <footer class="status-bar">
-    <span class="status-state" :data-state="state">
-      <span class="state-icon">{{ channelStateIcon(state) }}</span>
-      {{ channelStateLabel(state) }}
-    </span>
-    <span class="sep" />
     <span>RX <b class="num">{{ formatByteCount(stats.rxBytesTotal) }}</b></span>
     <span>TX <b class="num">{{ formatByteCount(stats.txBytesTotal) }}</b></span>
     <span class="speed">↓ {{ formatByteCount(stats.rxBytesPerSecond) }}/s</span>
@@ -90,7 +82,6 @@ const configText = computed(() =>
         <span class="buffer-fill" :style="{ width: `${bufferPercent}%` }" />
       </span>
     </button>
-    <span v-if="supportsConnections">连接 <span class="num">{{ connectionCount }}</span></span>
     <span v-if="scriptRunning" class="script-status">
       <span class="state-icon">●</span> 脚本 运行中
     </span>
@@ -150,29 +141,6 @@ const configText = computed(() =>
 b {
   color: var(--color-text);
   font-weight: 600;
-}
-
-.status-state {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  font-weight: 600;
-}
-
-.status-state[data-state="open"] {
-  color: var(--color-success);
-}
-
-.status-state[data-state="opening"] {
-  color: var(--color-warning);
-}
-
-.status-state[data-state="error"] {
-  color: var(--color-danger);
-}
-
-.status-state[data-state="closed"] {
-  color: var(--color-text-muted);
 }
 
 .fwd-status {

@@ -1585,12 +1585,14 @@ onUnmounted(() => {
         <span class="brand-name">CommBridge</span>
         <span class="brand-version">v{{ APP_VERSION }}</span>
       </button>
-      <span class="transport-badge">{{ transportLabel }}</span>
+      <span v-if="!leftPanelVisible" class="transport-badge">{{ transportLabel }}</span>
       <button
+        class="has-icon"
         :class="isOpen ? 'close-highlight' : 'primary'"
         :disabled="isOpening"
         @click="isOpen ? handleClose() : handleOpen()"
       >
+        <span class="icon" :class="isOpen ? 'icon-power-off' : 'icon-plug'" aria-hidden="true" />
         {{ isOpening ? '打开中…' : isOpen ? '关闭' : '打开' }}
       </button>
       <span class="divider" />
@@ -1825,9 +1827,6 @@ onUnmounted(() => {
 
     <StatusBar
       :stats="stats"
-      :state="channelState"
-      :connection-count="connections.length"
-      :supports-connections="supportsConnections"
       :persistence-enabled="persistenceEnabled"
       :config-path="configPath"
       :forward-active="forwardActive"

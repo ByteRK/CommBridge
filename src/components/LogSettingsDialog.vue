@@ -24,7 +24,6 @@ const emit = defineEmits<{
 
 const displayDirectory = computed(() => props.state.directory ?? props.directory);
 const visibleError = computed(() => props.error || props.state.error || '');
-const statusLabel = computed(() => (props.state.isActive ? '记录中' : visibleError.value ? '错误' : '关闭'));
 
 function handleTimestampToggle(event: Event): void {
   emit('timestamp-toggle', (event.target as HTMLInputElement).checked);
@@ -36,16 +35,8 @@ function handleFormatInput(event: Event): void {
 </script>
 
 <template>
-  <ModalDialog title="日志设置" subtitle="保存目录与时间戳" :width="520" @close="emit('close')">
+  <ModalDialog title="日志设置" :width="520" @close="emit('close')">
     <div class="log-settings">
-      <div class="status-row">
-        <span class="status" :data-state="state.isActive ? 'open' : visibleError ? 'error' : 'closed'">
-          <span class="status-icon">{{ state.isActive ? '●' : visibleError ? '▲' : '○' }}</span>
-          {{ statusLabel }}
-        </span>
-
-      </div>
-
       <label class="field">
         <span class="label">保存文件夹</span>
         <span class="dir-row">
@@ -114,40 +105,6 @@ function handleFormatInput(event: Event): void {
 .log-settings {
   display: grid;
   gap: var(--space-2);
-}
-
-.status-row {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-}
-
-.status {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  font-size: var(--font-size-caption);
-  font-weight: 600;
-}
-
-.status[data-state="open"] {
-  color: var(--color-success);
-}
-
-.status[data-state="error"] {
-  color: var(--color-danger);
-}
-
-.status[data-state="closed"] {
-  color: var(--color-text-muted);
-}
-
-.status-icon {
-  font-size: var(--font-size-glyph);
-}
-
-.state-hint {
-  font-size: var(--font-size-small);
 }
 
 .dir-row {

@@ -72,3 +72,8 @@
 /* 左右栏切换。 */
 .icon-sidebar { --fa: "\e24e"; }
 .icon-sidebar-flip { --fa: "\e24f"; }
+
+/* 通道开关与脚本启停。 */
+.icon-plug { --fa: "\f1e6"; }
+.icon-power-off { --fa: "\f011"; }
+.icon-play { --fa: "\f04b"; }

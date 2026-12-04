@@ -252,8 +252,9 @@ onMounted(() => {
     <div class="manager">
       <aside class="script-list">
         <div class="list-head">
-          <span>脚本库</span>
-          <button type="button" class="ghost small" :disabled="busy" @click="handleCreate">
+          <span class="list-title">脚本库 <span class="count">{{ library.scripts.length }}</span></span>
+          <button type="button" class="ghost small has-icon" :disabled="busy" @click="handleCreate">
+            <span class="icon icon-plus" aria-hidden="true" />
             新建
           </button>
         </div>
@@ -356,7 +357,7 @@ onMounted(() => {
         删除
       </button>
       <span class="spacer" />
-      <button type="button" class="ghost" :disabled="busy" @click="handleClose">关闭</button>
+      <button type="button" class="ghost" :disabled="busy" @click="handleClose">取消</button>
       <button type="button" class="primary" :disabled="busy || !detail" @click="handleSave">
         {{ busy ? '处理中…' : '保存并应用' }}
       </button>
@@ -385,13 +386,20 @@ onMounted(() => {
   padding-right: var(--space-2);
 }
 
+/* 列表头：12px / 600 标题 + 右侧 ghost small 操作，与 CommandEditorDialog 同参数。 */
 .list-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: var(--space-2);
+  min-height: 24px;
   margin-bottom: var(--space-1);
-  color: var(--color-text-muted);
-  font-size: var(--font-size-small);
+  font-size: var(--font-size-caption);
+}
+
+.list-title {
+  color: var(--color-text);
+  font-weight: 600;
 }
 
 .script-list ul {
@@ -472,16 +480,18 @@ onMounted(() => {
   min-height: 0;
 }
 
+/* 编辑区头部与 CommandEditorDialog 的 .column-head 同参数：12px / min-height 24px。 */
 .editor-head {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: var(--space-2);
+  min-height: 24px;
+  font-size: var(--font-size-caption);
 }
 
 .running-badge {
   color: var(--color-success);
-  font-size: var(--font-size-small);
   font-weight: 600;
 }
 

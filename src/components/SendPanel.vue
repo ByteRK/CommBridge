@@ -389,8 +389,8 @@ function handleScriptChange(value: string): void {
   }
 }
 
-function handleScriptEnabledToggle(event: Event): void {
-  emit('script-enabled-change', (event.target as HTMLInputElement).checked);
+function toggleScriptEnabled(): void {
+  emit('script-enabled-change', !props.scriptEnabled);
 }
 
 function requestSend(): void {
@@ -488,50 +488,49 @@ onBeforeUnmount(() => {
 
     <div class="send-footer">
       <span class="script-group">
-          <button
-            type="button"
-            class="ghost small script-button"
-            :class="{ active: scriptEnabled }"
-            :disabled="!scriptAvailable"
-            v-tip="
-              scriptAvailable
-                ? '管理脚本库'
-                : '转发模式下脚本不启用，请先关闭串口转发'
-            "
-            @click="emit('script-manage')"
-          >
-            脚本
-          </button>
-          <AppSelect
-            class="script-select"
-            compact
-            :model-value="activeScriptId"
-            :options="scriptOptions"
-            :disabled="!scriptAvailable || scripts.length === 0"
-            aria-label="当前脚本"
-            @update:model-value="handleScriptChange"
+        <button
+          type="button"
+          class="ghost small"
+          :disabled="!scriptAvailable"
+          v-tip="
+            scriptAvailable
+              ? '管理脚本库'
+              : '转发模式下脚本不启用，请先关闭串口转发'
+          "
+          @click="emit('script-manage')"
+        >
+          脚本库…
+        </button>
+        <AppSelect
+          class="script-select"
+          compact
+          :model-value="activeScriptId"
+          :options="scriptOptions"
+          :disabled="!scriptAvailable || scripts.length === 0"
+          aria-label="当前脚本"
+          @update:model-value="handleScriptChange"
+        />
+        <button
+          type="button"
+          class="ghost small has-icon"
+          :class="{ active: scriptEnabled }"
+          :disabled="!scriptAvailable || scripts.length === 0"
+          :aria-label="scriptEnabled ? '停止当前脚本' : '启用当前脚本'"
+          v-tip="scriptAvailable ? '启用或停止当前脚本' : '转发模式下脚本不启用'"
+          @click="toggleScriptEnabled"
+        >
+          <span
+            class="icon"
+            :class="scriptEnabled ? 'icon-stop' : 'icon-play'"
+            aria-hidden="true"
           />
-          <label
-            class="script-enable"
-            v-tip="scriptAvailable ? '启用或停止当前脚本' : '转发模式下脚本不启用'"
-          >
-            <input
-              type="checkbox"
-              :checked="scriptEnabled"
-              :disabled="!scriptAvailable || scripts.length === 0"
-              aria-label="启用脚本"
-              @change="handleScriptEnabledToggle"
-            />
-            启用
-          </label>
-          <span v-if="scriptRunning" class="script-running">
-            ● 运行中
-          </span>
-        </span>
+          {{ scriptEnabled ? '停止' : '启用' }}
+        </button>
+      </span>
 
         <span class="footer-sep" aria-hidden="true" />
 
-        <label class="auto-send" v-tip="'按固定间隔自动发送当前内容，关闭通道时自动停止'">
+        <label class="auto-send">
           <input
             type="checkbox"
             :checked="autoSendEnabled"
@@ -546,7 +545,7 @@ onBeforeUnmount(() => {
           min="100"
           step="100"
           :value="autoSendIntervalMs"
-          :disabled="!autoSendEnabled"
+          :disabled="autoSendEnabled"
           aria-label="定时发送间隔（毫秒）"
           @change="handleAutoSendInterval"
         />
@@ -657,14 +656,13 @@ onBeforeUnmount(() => {
 }
 
 .option-target {
-  flex: 1;
-  min-width: 120px;
+  flex: none;
   max-width: 260px;
 }
 
 .target-select {
-  flex: 1;
-  min-width: 0;
+  flex: none;
+  width: 150px;
 }
 
 .script-group {
@@ -676,22 +674,6 @@ onBeforeUnmount(() => {
 
 .script-select {
   width: 92px;
-}
-
-.script-running {
-  color: var(--color-success);
-  font-size: var(--font-size-small);
-  white-space: nowrap;
-}
-
-.script-enable {
-  display: inline-flex;
-  flex: none;
-  align-items: center;
-  gap: 3px;
-  color: var(--color-text-muted);
-  font-size: var(--font-size-small);
-  white-space: nowrap;
 }
 
 .auto-send {
