@@ -98,6 +98,7 @@ transport I/O task
 - **显示限流**：显示通道有 6 MiB/s 的令牌桶。超过预算的帧只跳过显示，原始字节仍在环形缓冲与日志里，并给出一次 `displayLimited` 提示——这样洪水流量不会把 WebView 撑爆。
 - **只影响新数据**：切换显示格式/HEX 偏移不会重放或清空历史，只对之后收到的数据生效。
 - **转发去向可追溯**：串口转发服务端的 RX 是每客户端互斥开关，每个显示块带「是否真的写入串口」标志；接收窗口对每台设备标注 `→ 串口` / `仅显示`，来回切换 RX 来源后仍能回溯当时实际下发的数据。
+- **能分清是谁发的**：一对多模式下，接收窗口把 `conn #N` 和对端地址一起显示（取连接列表里的 `label`），日志前缀写成 `[conn:N ip:port]`；串口这类单连接模式不附地址，仍是 `[conn:0]`。
 - **转发优先**：串口转发直接透传原始字节，不经过 Formatter，也不等待合并窗口。
 
 ## 5. 关键接口
@@ -122,7 +123,7 @@ pub trait Transport: Send {
 - 只在非转发模式启动；`save_script` / `set_active_script` / `set_script_enabled` 更新库并调用 manager 的 `set_script`。
 - manager 把每个合并后的 RX 载荷投递到 256 条的有界队列；Rhai 线程执行 `on_rx`，队列满只丢脚本事件，不影响显示/日志/统计。
 - 脚本发送以 `ScriptAction` 回到 manager，走与 UI 发送相同的 `Session::send`、TX 回显与日志路径；单次 64 KiB、50 次/秒上限在脚本线程侧限制。
-- 运行期错误会停止脚本并发出 `app_notice`；启动/停止通过 `script_state_changed` 事件同步前端，发送框与状态栏显示“运行中”。
+- 运行期错误会停止脚本并发出 `app_notice`；启动/停止通过 `script_state_changed` 事件同步前端，发送框按钮切到“停止”，状态栏显示“运行中”。
 
 详细接口与限制见 [scripts.md](scripts.md)。
 
