@@ -220,7 +220,13 @@ function save(): void {
             <article v-for="(item, index) in items" :key="item.id" class="card item-card">
               <div class="item-head">
                 <span class="item-index">#{{ index + 1 }}</span>
-                <span class="spacer" />
+                <input
+                  v-model="item.note"
+                  class="note-input"
+                  type="text"
+                  placeholder="备注（可选），例如：回显测试"
+                  aria-label="指令备注"
+                />
                 <button
                   type="button"
                   class="ghost small"
@@ -243,21 +249,15 @@ function save(): void {
                   删除
                 </button>
               </div>
-              <label class="field">
-                <span class="label">指令内容</span>
-                <textarea
-                  v-model="item.content"
-                  class="content-input"
-                  :data-item-content="item.id"
-                  rows="2"
-                  spellcheck="false"
-                  placeholder="例如：AA BB CC 或 AT+RESET"
-                />
-              </label>
-              <label class="field">
-                <span class="label">备注</span>
-                <input v-model="item.note" type="text" placeholder="例如：回显测试 / 重启模块" />
-              </label>
+              <textarea
+                v-model="item.content"
+                class="content-input"
+                :data-item-content="item.id"
+                rows="2"
+                spellcheck="false"
+                aria-label="指令内容"
+                placeholder="指令内容，例如：AA BB CC 或 AT+RESET"
+              />
             </article>
           </div>
         </template>
@@ -387,9 +387,12 @@ function save(): void {
 }
 
 .content-input {
+  width: 100%;
+  min-width: 0;
   resize: vertical;
   font-family: var(--font-mono);
   font-size: var(--font-size-caption);
+  line-height: 1.5;
 }
 
 .item-list {
@@ -404,20 +407,28 @@ function save(): void {
 
 .item-card {
   display: grid;
-  gap: 4px;
-  padding: var(--space-2);
+  gap: 6px;
+  padding: 6px var(--space-2);
 }
 
 .item-head {
   display: flex;
   align-items: center;
-  gap: 2px;
+  gap: 4px;
 }
 
 .item-index {
   color: var(--color-text-muted);
   font-family: var(--font-mono);
   font-size: var(--font-size-2xs);
+}
+
+/* 备注升为卡片标题行：与列表里的「备注为主、指令为辅」保持一致，并省掉两行标签。 */
+.note-input {
+  flex: 1;
+  min-width: 0;
+  padding: 2px 6px;
+  font-size: var(--font-size-small);
 }
 
 .persistence {

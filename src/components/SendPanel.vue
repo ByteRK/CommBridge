@@ -553,10 +553,11 @@ onBeforeUnmount(() => {
         <span class="interval-unit">ms</span>
         <span class="spacer" />
         <button
-          class="primary send-button"
+          class="primary send-button has-icon"
           :disabled="isSending || !isOpen || contentInvalid"
           @click="requestSend"
         >
+          <span class="icon icon-paper-plane" aria-hidden="true" />
           {{ isSending ? '发送中…' : '发送（Ctrl+Enter）' }}
         </button>
     </div>
@@ -569,7 +570,6 @@ onBeforeUnmount(() => {
   flex: 0 0 200px;
   flex-direction: column;
   min-height: 0;
-  border-top: 1px solid var(--color-border);
 }
 
 .send-head {

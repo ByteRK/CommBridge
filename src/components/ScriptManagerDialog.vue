@@ -292,9 +292,10 @@ onMounted(() => {
           <span class="spacer" />
           <button
             type="button"
-            class="ghost small"
+            class="ghost small has-icon"
             @click="guideVisible = true"
           >
+            <span class="icon icon-book-open" aria-hidden="true" />
             编写指引
           </button>
           <button

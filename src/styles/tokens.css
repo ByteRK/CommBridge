@@ -8,7 +8,8 @@
   /* 1px 发丝线与输入字段沿用的表面 / 边界，组件统一取用。 */
   --color-hairline: rgba(140, 140, 140, 0.16);
   --color-field-bg: var(--color-bg);
-  --color-field-border: var(--color-border-strong);
+  /* 深色字段边界对字段底色 3.33:1（HIG 控制边界 3:1）。 */
+  --color-field-border: #707070;
   --color-text: #dcdcdc;
   --color-text-muted: #9a9a9a;
   --color-accent: #4a9eff;

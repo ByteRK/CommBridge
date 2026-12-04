@@ -73,8 +73,8 @@ const configText = computed(() =>
       {{ channelStateLabel(state) }}
     </span>
     <span class="sep" />
-    <span>RX <b>{{ formatByteCount(stats.rxBytesTotal) }}</b></span>
-    <span>TX <b>{{ formatByteCount(stats.txBytesTotal) }}</b></span>
+    <span>RX <b class="num">{{ formatByteCount(stats.rxBytesTotal) }}</b></span>
+    <span>TX <b class="num">{{ formatByteCount(stats.txBytesTotal) }}</b></span>
     <span class="speed">↓ {{ formatByteCount(stats.rxBytesPerSecond) }}/s</span>
     <span class="speed">↑ {{ formatByteCount(stats.txBytesPerSecond) }}/s</span>
     <span class="sep" />
@@ -85,12 +85,12 @@ const configText = computed(() =>
       v-tip="bufferText"
       @click="emit('open-buffer-settings')"
     >
-      <span>缓冲 {{ bufferPercent }}%</span>
+      <span>缓冲 <span class="num">{{ bufferPercent }}%</span></span>
       <span class="buffer-meter" :data-level="bufferLevel" aria-hidden="true">
         <span class="buffer-fill" :style="{ width: `${bufferPercent}%` }" />
       </span>
     </button>
-    <span v-if="supportsConnections">连接 {{ connectionCount }}</span>
+    <span v-if="supportsConnections">连接 <span class="num">{{ connectionCount }}</span></span>
     <span v-if="scriptRunning" class="script-status">
       <span class="state-icon">●</span> 脚本 运行中
     </span>
@@ -134,9 +134,17 @@ const configText = computed(() =>
   border-top: 1px solid var(--color-border);
   background: var(--color-panel);
   color: var(--color-text-muted);
-  font-family: var(--font-mono);
+  /* 状态栏的文字标签跟随界面字体，只有数值用等宽，避免整条状态栏与其余界面「两种字体」。 */
+  font-family: var(--font-ui);
   font-size: var(--font-size-small);
   line-height: 16px;
+}
+
+/* 等宽只留给会跳动或需要对齐的数字。 */
+.num,
+.speed {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
 }
 
 b {

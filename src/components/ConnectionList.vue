@@ -106,11 +106,12 @@ function handleAutoAllowRxChange(event: Event): void {
         </label>
         <button
           v-if="showBroadcast"
-          class="ghost small"
+          class="ghost small has-icon"
           :class="{ active: isBroadcast }"
           :disabled="!supportsConnections"
           @click="toggleBroadcast"
         >
+          <span class="icon icon-tower-broadcast" aria-hidden="true" />
           全部连接
         </button>
       </span>

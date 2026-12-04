@@ -63,7 +63,10 @@ function sendNow(item: CommandItem, event: MouseEvent): void {
   <section class="command-panel">
     <div class="panel-head">
       <h3>常用指令 <span class="count">{{ groups.length }} 组</span></h3>
-      <button class="ghost small" @click="emit('edit')">编辑</button>
+      <button class="ghost small has-icon" @click="emit('edit')">
+        <span class="icon icon-pen-to-square" aria-hidden="true" />
+        编辑
+      </button>
     </div>
 
     <div v-if="groups.length > 0" class="group-row">

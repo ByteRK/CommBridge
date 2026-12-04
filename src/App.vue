@@ -8,6 +8,7 @@ import BufferSettingsDialog from './components/BufferSettingsDialog.vue';
 import CommandEditorDialog from './components/CommandEditorDialog.vue';
 import CommandPanel from './components/CommandPanel.vue';
 import ConnectionList from './components/ConnectionList.vue';
+import FlowRail from './components/FlowRail.vue';
 import ForwardPanel from './components/ForwardPanel.vue';
 import LogSettingsDialog from './components/LogSettingsDialog.vue';
 import ReceivePanel from './components/ReceivePanel.vue';
@@ -1639,21 +1640,23 @@ onUnmounted(() => {
         系统标题栏
       </label>
       <button
-        class="ghost small"
+        class="ghost small has-icon"
         :class="{ active: leftPanelVisible }"
         :aria-pressed="leftPanelVisible"
         aria-label="显示或隐藏左栏"
         @click="toggleLeftPanel"
       >
+        <span class="icon icon-sidebar" aria-hidden="true" />
         左栏
       </button>
       <button
-        class="ghost small"
+        class="ghost small has-icon"
         :class="{ active: effectiveRightVisible }"
         :aria-pressed="effectiveRightVisible"
         :aria-label="isCompact ? '打开或关闭右栏抽屉' : '显示或隐藏右栏'"
         @click="toggleRightPanel"
       >
+        <span class="icon icon-sidebar-flip" aria-hidden="true" />
         {{ isCompact ? '右栏抽屉' : '右栏' }}
       </button>
       <span class="spacer" />
@@ -1709,6 +1712,11 @@ onUnmounted(() => {
           :font-size-px="fontSizePx"
           @clear="handleClear"
           @dismiss-overflow="hasOverflow = false"
+        />
+        <FlowRail
+          :rx-bytes-per-second="stats.rxBytesPerSecond"
+          :tx-bytes-per-second="stats.txBytesPerSecond"
+          :active="isOpen"
         />
         <SendPanel
           :content="sendContent"

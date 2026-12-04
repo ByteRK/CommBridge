@@ -56,7 +56,8 @@ function handleFormatInput(event: Event): void {
             readonly
             :placeholder="state.isActive ? '未开启' : '尚未选择目录'"
           />
-          <button type="button" class="ghost small" :disabled="busy" @click="emit('pick-directory')">
+          <button type="button" class="ghost small has-icon" :disabled="busy" @click="emit('pick-directory')">
+            <span class="icon icon-folder-open" aria-hidden="true" />
             选择目录…
           </button>
         </span>
@@ -94,13 +95,15 @@ function handleFormatInput(event: Event): void {
       <button
         v-if="state.isActive"
         type="button"
-        class="danger"
+        class="danger has-icon"
         :disabled="busy"
         @click="emit('toggle')"
       >
+        <span class="icon icon-stop" aria-hidden="true" />
         停止记录
       </button>
-      <button v-else type="button" class="primary" :disabled="busy" @click="emit('toggle')">
+      <button v-else type="button" class="primary has-icon" :disabled="busy" @click="emit('toggle')">
+        <span class="icon icon-record" aria-hidden="true" />
         开始记录
       </button>
     </template>

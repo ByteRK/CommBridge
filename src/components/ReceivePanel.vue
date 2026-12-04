@@ -419,7 +419,10 @@ function blockClass(block: DisplayBlock): Record<string, boolean> {
           <span class="icon icon-down-to-line" aria-hidden="true" />
           回到底部
         </button>
-        <button class="ghost small" aria-label="清空接收窗口" @click="emit('clear')">清空</button>
+        <button class="ghost small has-icon" aria-label="清空接收窗口" @click="emit('clear')">
+          <span class="icon icon-eraser" aria-hidden="true" />
+          清空
+        </button>
       </span>
     </div>
 

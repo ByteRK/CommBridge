@@ -219,10 +219,11 @@ onUnmounted(() => {
           <button
             v-if="resizable"
             type="button"
-            class="ghost small maximize"
+            class="ghost small maximize has-icon"
             :aria-label="maximized ? '还原弹窗' : '放大弹窗'"
             @click="toggleMaximize"
           >
+            <span class="icon" :class="maximized ? 'icon-compress' : 'icon-expand'" aria-hidden="true" />
             {{ maximized ? '还原' : '放大' }}
           </button>
           <button type="button" class="ghost small close" aria-label="关闭弹窗" @click="emit('close')">

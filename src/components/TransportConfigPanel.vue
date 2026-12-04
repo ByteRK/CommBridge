@@ -215,7 +215,8 @@ function handleForwardTargetKindChange(value: ForwardTargetKind): void {
             :disabled="disabled"
             aria-label="串口"
           />
-          <button class="ghost small" :disabled="disabled" @click="emit('refresh-ports')">
+          <button class="ghost small has-icon" :disabled="disabled" @click="emit('refresh-ports')">
+            <span class="icon icon-arrows-rotate" aria-hidden="true" />
             刷新
           </button>
         </span>
@@ -360,7 +361,8 @@ function handleForwardTargetKindChange(value: ForwardTargetKind): void {
                   :disabled="disabled"
                   aria-label="目标串口"
                 />
-                <button class="ghost small" :disabled="disabled" @click="emit('refresh-ports')">
+                <button class="ghost small has-icon" :disabled="disabled" @click="emit('refresh-ports')">
+                  <span class="icon icon-arrows-rotate" aria-hidden="true" />
                   刷新
                 </button>
               </span>
