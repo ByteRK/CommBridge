@@ -137,7 +137,7 @@ async function copyLink(url: string): Promise<void> {
             </tr>
             <tr>
               <td><code>on_rx(conn_id, data)</code></td>
-              <td>每次收到原始字节时；<code>data</code> 是 BLOB（字节数组）</td>
+              <td>每次收到合并后的接收数据；<code>data</code> 是 BLOB（字节数组）</td>
             </tr>
             <tr>
               <td><code>on_timer()</code></td>
@@ -146,8 +146,12 @@ async function copyLink(url: string): Promise<void> {
           </tbody>
         </table>
         <p class="note">
-          函数内声明的变量只在本次回调内有效；需要跨回调保存状态时用
+          <code>on_rx</code> 与接收窗口使用同一份合并数据（25 ms 空闲 / 100 ms 上限），驱动按 1
+          字节读取不会把一条命令拆成多次回调；函数内声明的变量只在本次回调内有效，需要跨回调保存状态时用
           <code>state_set</code> / <code>state_get</code>。
+        </p>
+        <p class="note">
+          若设备在 25 ms 内连续发送多条命令，它们可能被合并成一次 <code>on_rx</code>；需要严格命令边界时，请在脚本里按协议长度、帧头或分隔符拆包。
         </p>
       </section>
 

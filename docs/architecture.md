@@ -83,7 +83,8 @@ transport I/O task
   -> TransportEvent::Data（原始 chunk）
   -> Manager.handle_rx
        -> Session.ring（保留原始 chunk，供缓冲丢弃与重放）
-       -> ScriptHost.feed_rx（可选，非转发模式）
+       -> 合并窗口（25 ms 空闲 / 100 ms 上限）
+       -> ScriptHost.feed_rx（可选，非转发模式；与显示同一份合并数据）
        -> Formatter（ASCII / UTF-8 / HEX + 偏移开关）
        -> IPC Entry 帧 -> UI 接收窗口
        -> LogWriter（同一份 payload 文本 + 日志前缀）
@@ -92,6 +93,7 @@ transport I/O task
 关键设计：
 
 - **合并窗口**：25 ms 空闲或 100 ms 上限触发一次合并，把串口「一次读 1 字节」变成一行显示，而不是一行一字节。
+- **脚本看到合并后的消息**：`on_rx` 与接收窗口使用同一份合并 payload，避免驱动按字节读取把 `01 03` 拆成两次回调；脚本不经过 Formatter，仍拿到原始字节。
 - **UTF-8 流式解码**：跨 chunk 的多字节字符会暂存尾部，不会被替换成乱码。
 - **显示限流**：显示通道有 6 MiB/s 的令牌桶。超过预算的帧只跳过显示，原始字节仍在环形缓冲与日志里，并给出一次 `displayLimited` 提示——这样洪水流量不会把 WebView 撑爆。
 - **只影响新数据**：切换显示格式/HEX 偏移不会重放或清空历史，只对之后收到的数据生效。
@@ -117,7 +119,7 @@ pub trait Transport: Send {
 
 - 脚本库元数据在 `AppConfig.script`，每个脚本源码为 `data/scripts/<id>.rhai`；发送框底部的下拉框切换当前脚本。
 - 只在非转发模式启动；`save_script` / `set_active_script` / `set_script_enabled` 更新库并调用 manager 的 `set_script`。
-- manager 把每个 RX chunk 投递到 256 条的有界队列；Rhai 线程执行 `on_rx`，队列满只丢脚本事件，不影响显示/日志/统计。
+- manager 把每个合并后的 RX 载荷投递到 256 条的有界队列；Rhai 线程执行 `on_rx`，队列满只丢脚本事件，不影响显示/日志/统计。
 - 脚本发送以 `ScriptAction` 回到 manager，走与 UI 发送相同的 `Session::send`、TX 回显与日志路径；单次 64 KiB、50 次/秒上限在脚本线程侧限制。
 - 运行期错误会停止脚本并发出 `app_notice`；启动/停止通过 `script_state_changed` 事件同步前端，发送框与状态栏显示“运行中”。
 

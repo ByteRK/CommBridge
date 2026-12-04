@@ -125,29 +125,9 @@ impl ChannelManager {
             session.record_connection_rx(connection_id, bytes.len());
             session.record_rx(bytes.len());
         }
-        let script_payload = if role == ChannelRole::Primary && self.script_host.is_some() {
-            Some(bytes.clone())
-        } else {
-            None
-        };
         self.queue_rx(role, connection_id, flags, bytes, received_at_ms);
         if let Some(payload) = forward_payload {
             self.forward_payload(role, payload).await;
-        }
-        if let Some(payload) = script_payload {
-            let queued = self
-                .script_host
-                .as_ref()
-                .map(|host| host.feed_rx(connection_id, payload.to_vec()));
-            if queued == Some(false) && !self.script_queue_dropped {
-                self.script_queue_dropped = true;
-                self.emit_notice(
-                    "warning",
-                    "scriptQueueFull",
-                    "脚本处理队列已满，部分接收数据未送入脚本".to_string(),
-                    None,
-                );
-            }
         }
     }
 
@@ -329,6 +309,28 @@ impl ChannelManager {
         }
     }
 
+    /// Hands one coalesced RX payload to the script host. The script sees the
+    /// same logical message as the receive window instead of whatever chunk
+    /// size the OS driver happened to return.
+    fn feed_script_rx(&mut self, connection_id: ConnectionId, payload: &[u8]) {
+        if payload.is_empty() || self.script_host.is_none() {
+            return;
+        }
+        let queued = self
+            .script_host
+            .as_ref()
+            .map(|host| host.feed_rx(connection_id, payload.to_vec()));
+        if queued == Some(false) && !self.script_queue_dropped {
+            self.script_queue_dropped = true;
+            self.emit_notice(
+                "warning",
+                "scriptQueueFull",
+                "脚本处理队列已满，部分接收数据未送入脚本".to_string(),
+                None,
+            );
+        }
+    }
+
     fn process_rx(
         &mut self,
         role: ChannelRole,
@@ -349,6 +351,12 @@ impl ChannelManager {
             payload = chunk.payload.clone();
             format = session.format;
             drop_notice = session.push_chunk(chunk);
+        }
+        // Scripts match logical messages, not driver read boundaries: feed the
+        // same coalesced payload the receive window formats, so a command split
+        // as 0x01 + 0x03 still reaches on_rx as one BLOB.
+        if role == ChannelRole::Primary {
+            self.feed_script_rx(connection_id, &payload);
         }
         let text = if format == DisplayFormat::Utf8 {
             self.decode_utf8_stream(role, connection_id, &payload)

@@ -85,8 +85,8 @@ impl ScriptHost {
         })
     }
 
-    /// Queues one received chunk for `on_rx`. Returns false when the queue is
-    /// full (the chunk is still displayed/logged; only the script misses it).
+    /// Queues one coalesced RX payload for `on_rx`. Returns false when the queue
+    /// is full (the payload is still displayed/logged; only the script misses it).
     pub fn feed_rx(&self, connection_id: u32, bytes: Vec<u8>) -> bool {
         match self.events.try_send(ScriptEvent::Rx {
             connection_id,
@@ -186,7 +186,7 @@ pub fn default_script() -> &'static str {
 //
 // 钩子：
 //   fn on_open()                 通道打开、脚本启动时执行一次
-//   fn on_rx(conn_id, data)      每次收到原始字节时执行；data 是字节数组（BLOB）
+//   fn on_rx(conn_id, data)      每次收到合并后的接收数据时执行；data 是字节数组（BLOB）
 //   fn on_timer()                每隔 intervalMs 执行一次；intervalMs = 0 时不触发
 //
 // 函数：
