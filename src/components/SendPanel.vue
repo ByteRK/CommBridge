@@ -401,12 +401,19 @@ function requestSend(): void {
 }
 
 // 顶栏切到 HEX 时，把已有发送内容也规范成大写+空格视图。
+// 只在内容本来就是合法 HEX 草稿时格式化：否则会把普通文本按两字符一组拆开，
+// 切回 ASCII 后空格仍留在内容里，发出去的字节就变了。
 watch(
   () => props.format,
   (next, previous) => {
     clearHexHint();
     resetHexHistory();
-    if (next === 'hex' && previous !== 'hex' && props.content.trim() !== '') {
+    if (
+      next === 'hex' &&
+      previous !== 'hex' &&
+      props.content.trim() !== '' &&
+      !hasNonHexCharacters(props.content)
+    ) {
       emit('content-change', formatHexText(props.content));
     }
   },
