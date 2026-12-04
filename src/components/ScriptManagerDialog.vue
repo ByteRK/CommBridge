@@ -462,8 +462,9 @@ onMounted(() => {
 }
 
 .script-row {
-  display: grid;
-  gap: 2px;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
   width: 100%;
   padding: 5px 6px;
   border: 1px solid transparent;
@@ -499,6 +500,7 @@ onMounted(() => {
 
 .row-name {
   display: flex;
+  flex: 1;
   align-items: center;
   gap: 4px;
   min-width: 0;
@@ -523,10 +525,13 @@ onMounted(() => {
 
 .row-meta {
   display: flex;
+  flex: none;
+  align-items: center;
   gap: var(--space-2);
   color: var(--color-text-muted);
   font-family: var(--font-mono);
   font-size: var(--font-size-2xs);
+  white-space: nowrap;
 }
 
 .row-running {

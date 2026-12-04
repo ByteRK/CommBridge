@@ -41,11 +41,6 @@ const bufferLevel = computed(() => {
   return 'normal';
 });
 
-const bufferText = computed(
-  () =>
-    `接收缓冲：${formatByteCount(props.stats.bufferBytes)} / ${formatByteCount(props.stats.bufferLimitBytes)}（${bufferPercent.value}%）\n点击设置缓冲上限`,
-);
-
 const logText = computed(() => {
   if (props.logState.isActive) {
     return `日志记录中：${props.logState.directory ?? ''}\n点击打开日志设置`;
@@ -74,7 +69,6 @@ const configText = computed(() =>
       type="button"
       class="status-button buffer-button"
       aria-label="设置接收缓冲上限"
-      v-tip="bufferText"
       @click="emit('open-buffer-settings')"
     >
       <span>缓冲 <span class="num">{{ bufferPercent }}%</span></span>
