@@ -158,6 +158,7 @@ pub fn run() -> tauri::Result<()> {
             commands::network::list_local_addresses,
             commands::script::script_library,
             commands::script::script_detail,
+            commands::script::validate_script,
             commands::script::save_script,
             commands::script::create_script,
             commands::script::delete_script,

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue';
 import ModalDialog from './ModalDialog.vue';
+import ScriptEditor from './ScriptEditor.vue';
 import {
   createScript,
   deleteScript,
@@ -46,6 +47,9 @@ function describeError(value: unknown): string {
   }
   if (typeof value === 'string') {
     return value;
+  }
+  if (value !== null && typeof value === 'object' && 'message' in value) {
+    return String((value as { message?: unknown }).message ?? value);
   }
   return '未知错误';
 }
@@ -204,6 +208,7 @@ async function handleSetActive(): Promise<void> {
 
 function markDirty(): void {
   dirty.value = true;
+  error.value = '';
   info.value = '';
 }
 
@@ -299,15 +304,7 @@ onMounted(() => {
 
         <p class="path muted">data/scripts/{{ detail.id }}.rhai</p>
 
-        <textarea
-          v-model="draftSource"
-          class="editor-area"
-          rows="18"
-          spellcheck="false"
-          aria-label="Rhai 脚本源码"
-          :disabled="busy"
-          @input="markDirty"
-        />
+        <ScriptEditor v-model="draftSource" :disabled="busy" @change="markDirty" />
 
         <p class="hint">
           钩子：<code>on_open()</code>、<code>on_rx(conn_id, data)</code>、
@@ -481,27 +478,6 @@ onMounted(() => {
   margin: 0;
   font-family: var(--font-mono);
   font-size: var(--font-size-2xs);
-}
-
-.editor-area {
-  width: 100%;
-  flex: 1 1 auto;
-  min-height: 160px;
-  padding: var(--space-2);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-sm);
-  background: var(--color-bg);
-  color: var(--color-text);
-  font-family: var(--font-mono);
-  font-size: var(--font-size-caption);
-  line-height: 1.55;
-  resize: vertical;
-  tab-size: 4;
-}
-
-.editor-area:focus {
-  outline: none;
-  border-color: var(--color-accent);
 }
 
 .hint {

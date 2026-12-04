@@ -123,11 +123,46 @@ pub fn validate(source: &str) -> Result<(), String> {
             MAX_SCRIPT_BYTES / 1024
         ));
     }
+    match diagnose(source)? {
+        Some(diagnostic) => Err(format!(
+            "脚本语法错误（第 {} 行第 {} 列）: {}",
+            diagnostic.line, diagnostic.column, diagnostic.message
+        )),
+        None => Ok(()),
+    }
+}
+
+/// One Rhai syntax error reported to the script editor. Line/column are 1-based
+/// and refer to the current source text.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScriptDiagnostic {
+    pub line: u32,
+    pub column: u32,
+    pub message: String,
+}
+
+/// Compiles the source and returns the first syntax error, if any. The editor
+/// calls this on every edit to underline the offending token.
+pub fn diagnose(source: &str) -> Result<Option<ScriptDiagnostic>, String> {
+    if source.len() > MAX_SCRIPT_BYTES {
+        return Err(format!(
+            "脚本超过 {} KiB，无法检查",
+            MAX_SCRIPT_BYTES / 1024
+        ));
+    }
     let engine = Engine::new();
-    engine
-        .compile(source)
-        .map(|_| ())
-        .map_err(|error| format!("脚本语法错误: {error}"))
+    match engine.compile(source) {
+        Ok(_) => Ok(None),
+        Err(error) => {
+            let position = error.position();
+            Ok(Some(ScriptDiagnostic {
+                line: position.line().unwrap_or(1) as u32,
+                column: position.position().unwrap_or(1) as u32,
+                message: error.err_type().to_string(),
+            }))
+        }
+    }
 }
 
 pub fn new_script_template() -> &'static str {
@@ -578,10 +613,40 @@ mod tests {
     }
 
     #[test]
-    fn template_compiles_and_bad_syntax_is_rejected() {
+    fn template_compiles_and_bad_syntax_is_reported_with_position() {
         validate(default_script()).expect("template should compile");
-        assert!(validate("fn broken(").is_err());
         assert!(validate(&"x".repeat(super::MAX_SCRIPT_BYTES + 1)).is_err());
+        assert!(validate("fn broken(").is_err());
+
+        assert!(
+            super::diagnose(default_script())
+                .expect("template should check")
+                .is_none(),
+            "template should have no diagnostics"
+        );
+        let diagnostic = super::diagnose("fn ok() {}\nlet value = 1 +;\n")
+            .expect("source fits")
+            .expect("broken source should report a diagnostic");
+        // 1-based line and character column pointing at the unexpected `;`.
+        assert_eq!(
+            (diagnostic.line, diagnostic.column),
+            (2, 16),
+            "{diagnostic:?}"
+        );
+        assert!(diagnostic.message.contains("Unexpected"));
+
+        // The save path surfaces the same position in its inline error.
+        let message = validate("let value = 1 +;").expect_err("broken source must be rejected");
+        assert!(
+            message.contains("第 1 行第 16 列"),
+            "unexpected message: {message}"
+        );
+
+        // Columns count characters, not UTF-8 bytes (Chinese text before the error).
+        let wide = super::diagnose("let text = \"中文\"; let value = 1 +;\n")
+            .expect("source fits")
+            .expect("broken source should report a diagnostic");
+        assert_eq!((wide.line, wide.column), (1, 33), "{wide:?}");
     }
 
     #[test]
