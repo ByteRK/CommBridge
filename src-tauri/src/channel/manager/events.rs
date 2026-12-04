@@ -120,9 +120,29 @@ impl ChannelManager {
             session.record_connection_rx(connection_id, bytes.len());
             session.record_rx(bytes.len());
         }
+        let script_payload = if role == ChannelRole::Primary && self.script_host.is_some() {
+            Some(bytes.clone())
+        } else {
+            None
+        };
         self.queue_rx(role, connection_id, bytes, received_at_ms);
         if let Some(payload) = forward_payload {
             self.forward_payload(role, payload).await;
+        }
+        if let Some(payload) = script_payload {
+            let queued = self
+                .script_host
+                .as_ref()
+                .map(|host| host.feed_rx(connection_id, payload.to_vec()));
+            if queued == Some(false) && !self.script_queue_dropped {
+                self.script_queue_dropped = true;
+                self.emit_notice(
+                    "warning",
+                    "scriptQueueFull",
+                    "脚本处理队列已满，部分接收数据未送入脚本".to_string(),
+                    None,
+                );
+            }
         }
     }
 

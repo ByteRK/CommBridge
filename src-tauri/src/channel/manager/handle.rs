@@ -6,6 +6,7 @@ use crate::channel::manager::types::{DataChannel, SendDataRequest, SendResult, S
 use crate::channel::session::ChannelSnapshot;
 use crate::error::AppError;
 use crate::logging::{LogOptions, LogState};
+use crate::script::ScriptOptions;
 use crate::transport::ForwardConfig;
 use crate::transport::TransportConfig;
 use crate::types::{ChannelRole, ConnectionId, DisplayFormat};
@@ -63,6 +64,10 @@ pub enum ManagerCommand {
     },
     SetAutoAllowForwardRx {
         enabled: bool,
+        reply: oneshot::Sender<Result<(), AppError>>,
+    },
+    SetScript {
+        options: Option<ScriptOptions>,
         reply: oneshot::Sender<Result<(), AppError>>,
     },
     GetStats {
@@ -258,6 +263,16 @@ impl ManagerHandle {
             ManagerCommand::SetAutoAllowForwardRx { enabled, reply },
             receiver,
             "设置自动放行 RX 无响应",
+        )
+        .await
+    }
+
+    pub async fn set_script(&self, options: Option<ScriptOptions>) -> Result<(), AppError> {
+        let (reply, receiver) = oneshot::channel();
+        self.request(
+            ManagerCommand::SetScript { options, reply },
+            receiver,
+            "设置脚本无响应",
         )
         .await
     }

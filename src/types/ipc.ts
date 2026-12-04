@@ -206,6 +206,25 @@ export interface LogConfig {
   timestampFormat: string;
 }
 
+/** Rhai 发送脚本；源码保存在 data/scripts/main.rhai。 */
+export interface ScriptConfig {
+  enabled: boolean;
+  intervalMs: number;
+}
+
+export interface ScriptOptions {
+  source: string;
+  intervalMs: number;
+}
+
+export interface ScriptView {
+  source: string;
+  enabled: boolean;
+  intervalMs: number;
+  path: string;
+  error: string | null;
+}
+
 export interface LogOptions {
   isTimestampEnabled: boolean;
   timestampFormat: string;
@@ -245,6 +264,8 @@ export interface AppConfig {
   ui: UiConfig;
   /** 常用指令（替代原发送历史）。旧配置缺失时按空列表处理。 */
   commands: CommandGroup[];
+  /** 发送脚本元数据；源码单独存放在 data/scripts/main.rhai。 */
+  script: ScriptConfig;
 }
 
 export interface ConfigView {

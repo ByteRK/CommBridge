@@ -11,6 +11,7 @@ import ConnectionList from './components/ConnectionList.vue';
 import ForwardPanel from './components/ForwardPanel.vue';
 import LogSettingsDialog from './components/LogSettingsDialog.vue';
 import ReceivePanel from './components/ReceivePanel.vue';
+import ScriptDialog from './components/ScriptDialog.vue';
 import SendPanel from './components/SendPanel.vue';
 import StatusBar from './components/StatusBar.vue';
 import TitleBar from './components/TitleBar.vue';
@@ -56,6 +57,7 @@ import {
   listLocalAddresses,
   listSerialPorts,
   loadConfig,
+  loadScript,
   onAppNotice,
   onChannelStateChanged,
   onConnectionListChanged,
@@ -64,12 +66,14 @@ import {
   openChannel,
   pickLogDirectory,
   saveConfig,
+  saveScript,
   sendData,
   setAutoAllowForwardRx,
   setBufferLimit,
   setDisplayFormat,
   setForwardDirection,
   setLogOptions,
+  setScript,
   startLog,
   stopLog,
 } from './services/tauri/channelService';
@@ -179,6 +183,16 @@ const bufferLimitMiB = ref(4);
 const bufferLimitError = ref('');
 const bufferDialogVisible = ref(false);
 const logDialogVisible = ref(false);
+
+// Rhai 发送脚本：源码在 data/scripts/main.rhai，配置里只存启用/间隔。
+const scriptVisible = ref(false);
+const scriptSource = ref('');
+const scriptEnabled = ref(false);
+const scriptIntervalMs = ref(1000);
+const scriptPath = ref('');
+const scriptError = ref('');
+const scriptInfo = ref('');
+const scriptBusy = ref(false);
 
 const serialPorts = ref<SerialPortInfo[]>([]);
 const localAddresses = ref<LocalAddress[]>([]);
@@ -446,6 +460,10 @@ function buildAppConfig(): AppConfig {
       name: group.name,
       items: group.items.map((item) => ({ ...item })),
     })),
+    script: {
+      enabled: scriptEnabled.value,
+      intervalMs: scriptIntervalMs.value,
+    },
   };
 }
 
@@ -485,6 +503,8 @@ function applyConfig(config: AppConfig): void {
   useSystemTitleBar.value = config.ui.useSystemTitleBar;
   void syncSystemTitleBar(useSystemTitleBar.value);
   autoAllowForwardRx.value = config.ui.autoAllowForwardRx;
+  scriptEnabled.value = config.script.enabled;
+  scriptIntervalMs.value = config.script.intervalMs;
   bufferLimitMiB.value = config.ui.bufferLimitBytes / MIB_BYTES;
   const widths = config.ui.columnWidthsPx;
   columnWidths.value = [clampLeftColumn(widths[0]), clampRightColumn(widths[1])];
@@ -776,6 +796,83 @@ async function handleForwardRxChange(connectionId: number, enabled: boolean): Pr
     await setForwardDirection(connectionId, undefined, enabled);
   } catch (error) {
     noticeMessage.value = describeError(error);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Rhai 发送脚本（仅非转发模式）
+// ---------------------------------------------------------------------------
+
+function applyScriptView(view: {
+  source: string;
+  enabled: boolean;
+  intervalMs: number;
+  path: string;
+  error: string | null;
+}): void {
+  scriptSource.value = view.source;
+  scriptEnabled.value = view.enabled;
+  scriptIntervalMs.value = view.intervalMs;
+  scriptPath.value = view.path;
+  scriptError.value = view.error ?? '';
+}
+
+/** 启动时加载脚本源码，并把启用状态同步给后端。 */
+async function loadScriptState(): Promise<void> {
+  try {
+    const view = await loadScript();
+    applyScriptView(view);
+    await setScript(
+      view.enabled ? { source: view.source, intervalMs: view.intervalMs } : null,
+    );
+  } catch (error) {
+    scriptError.value = describeError(error);
+    scriptEnabled.value = false;
+    noticeMessage.value = scriptError.value;
+  }
+}
+
+/** 打开弹窗时重新读文件，避免外部编辑后看到旧内容。 */
+async function refreshScriptView(): Promise<void> {
+  try {
+    const view = await loadScript();
+    applyScriptView(view);
+  } catch (error) {
+    scriptError.value = describeError(error);
+  }
+}
+
+function openScriptDialog(): void {
+  scriptInfo.value = '';
+  scriptVisible.value = true;
+  void refreshScriptView();
+}
+
+async function handleScriptSave(request: {
+  source: string;
+  enabled: boolean;
+  intervalMs: number;
+}): Promise<void> {
+  if (scriptBusy.value) {
+    return;
+  }
+  scriptBusy.value = true;
+  scriptError.value = '';
+  scriptInfo.value = '';
+  try {
+    const view = await saveScript(request);
+    applyScriptView(view);
+    if (view.error) {
+      scriptError.value = view.error;
+      return;
+    }
+    scriptInfo.value = '已保存并应用';
+    noticeMessage.value = request.enabled ? '脚本已启用' : '脚本已保存（未启用）';
+    scriptVisible.value = false;
+  } catch (error) {
+    scriptError.value = describeError(error);
+  } finally {
+    scriptBusy.value = false;
   }
 }
 
@@ -1381,6 +1478,7 @@ onMounted(async () => {
   }
   configReady = true;
   await syncAutoAllowForwardRx();
+  await loadScriptState();
   await syncLogOptionsToBackend();
   await syncBufferLimitToBackend();
   try {
@@ -1461,6 +1559,20 @@ onUnmounted(() => {
         <input type="checkbox" :checked="showHexOffset" @change="handleOffsetChange" />
         HEX 偏移
       </label>
+      <button
+        type="button"
+        class="ghost small"
+        :class="{ active: scriptEnabled }"
+        :disabled="forwardMode !== 'off'"
+        v-tip="
+          forwardMode === 'off'
+            ? 'Rhai 发送脚本：定时发送与收到指定命令自动回复'
+            : '转发模式下脚本不启用，请先关闭串口转发'
+        "
+        @click="openScriptDialog"
+      >
+        脚本{{ scriptEnabled ? ' ●' : '' }}
+      </button>
       <span class="divider" />
       <label class="toolbar-item">
         字号
@@ -1703,6 +1815,19 @@ onUnmounted(() => {
       @pick-directory="handlePickLogDirectory"
       @timestamp-toggle="handleLogTimestampToggle"
       @format-change="handleLogFormatInput"
+    />
+
+    <ScriptDialog
+      v-if="scriptVisible"
+      :source="scriptSource"
+      :enabled="scriptEnabled"
+      :interval-ms="scriptIntervalMs"
+      :path="scriptPath"
+      :error="scriptError"
+      :info="scriptInfo"
+      :busy="scriptBusy"
+      @close="scriptVisible = false"
+      @save="handleScriptSave"
     />
   </div>
 </template>

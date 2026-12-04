@@ -19,6 +19,7 @@ graph TD
     ipc[ipc]
     logging[logging]
     config[config]
+    script[script]
     transp[transport]
   end
   subgraph L0["基础层"]
@@ -37,10 +38,12 @@ graph TD
   mgr --> fmt
   mgr --> ipc
   mgr --> logging
+  mgr --> script
   mgr --> transp
   sess --> fmt
   sess --> transp
   config --> transp
+  script --> types
   transp --> types
   logging --> types
   fmt --> types
@@ -58,6 +61,7 @@ graph TD
 | `src-tauri/src/channel/` | `Session`（传输 + 环形缓冲 + 统计 + 格式）、`ring_buffer`、`stats`、`manager`（单任务 actor：命令、事件、合并、转发、日志、统计发射） |
 | `src-tauri/src/format/` | ASCII / UTF-8 / HEX 编解码、HEX 校验、偏移与换行 |
 | `src-tauri/src/ipc/` | 二进制数据帧（`DataFrame`）编解码，高频数据不经过 JSON |
+| `src-tauri/src/script.rs` | Rhai 发送脚本：独立线程、钩子调用、发送限流与错误回传 |
 | `src-tauri/src/logging/` | 独立写线程、队列满丢弃、实例目录与文件命名 |
 | `src-tauri/src/config/` | 配置模型、原子写入、只读目录降级与迁移 |
 | `src-tauri/src/commands/` | Tauri command 薄封装，无业务逻辑 |
@@ -69,7 +73,8 @@ graph TD
 - **单任务 actor**：`ChannelManager` 独占一个 tokio 任务，命令与传输事件都从 channel 进入，串行处理。这样 `Session`、连接表、日志句柄都不需要锁。
 - **单实例单通道**：每个应用实例只持有一个主通道；串口转发时额外挂一个 `role = forward` 的通道，两者共用同一个 actor 与显示序号。
 - **事件单入口**：所有传输把 `TransportEvent` 推到同一个 `EventSink`，actor 是唯一消费者，UI 永远不会直接触达传输。
-- **UI 只发命令**：`open_channel` / `send_data` / `set_display_format` 等 command 进入 actor 队列，返回快照或结果；接收方向走二进制 Channel，不经过 JSON。
+- **UI 只发命令**：`open_channel` / `send_data` / `set_display_format` / `set_script` 等 command 进入 actor 队列，返回快照或结果；接收方向走二进制 Channel，不经过 JSON。
+- **脚本线程隔离**：启用发送脚本时，manager 只把 RX 事件投递到有界队列，Rhai 在独立线程执行；脚本发送通过 action 通道回到 manager，绝不直接触碰传输层。
 
 ## 4. 接收数据流
 
@@ -78,6 +83,7 @@ transport I/O task
   -> TransportEvent::Data（原始 chunk）
   -> Manager.handle_rx
        -> Session.ring（保留原始 chunk，供缓冲丢弃与重放）
+       -> ScriptHost.feed_rx（可选，非转发模式）
        -> Formatter（ASCII / UTF-8 / HEX + 偏移开关）
        -> IPC Entry 帧 -> UI 接收窗口
        -> LogWriter（同一份 payload 文本 + 日志前缀）
@@ -106,12 +112,21 @@ pub trait Transport: Send {
 
 新增传输：实现 `Transport` 并在 `build_transport` 加一个分支，UI 与编排层都不用改。
 
-## 6. 前端
+## 6. 发送脚本
+
+- 只在非转发模式启动；`set_script` 保存源码/间隔，通道打开时 `restart_script` 决定是否启动。
+- manager 把每个 RX chunk 投递到 256 条的有界队列；Rhai 线程执行 `on_rx`，队列满只丢脚本事件，不影响显示/日志/统计。
+- 脚本发送以 `ScriptAction` 回到 manager，走与 UI 发送相同的 `Session::send`、TX 回显与日志路径；单次 64 KiB、50 次/秒上限在脚本线程侧限制。
+- 运行期错误会停止脚本并发出 `app_notice`；保存前由 `script::validate` 做语法检查。
+
+详细接口与限制见 [scripts.md](scripts.md)。
+
+## 7. 前端
 
 - `App.vue` 持有页面状态（通道配置、列宽、主题、日志选项），把数据帧写入 `DisplayBuffer` 后按可视行虚拟滚动渲染。
 - 高频数据用 `Channel<ArrayBuffer>` + 自研二进制帧，避免 JSON 序列化开销；只有状态、统计、连接列表走 JSON 事件。
 - 样式集中在 `src/styles/tokens.css` 的设计变量里，主题切换只改变量。
 
-## 7. 与旧文档的关系
+## 8. 与旧文档的关系
 
 本文合并了已删除的 `docs/phase-0-architecture.md`（阶段 0 的临时接口草案）。草案中的 `Channel/Session`、`Parser` 接口在实现过程中做过收敛；当前版本起为保持工具简单，解析器管道已整体移除，接收窗口直接显示原始字节。这里以最终代码为准，避免两份架构说明长期不同步。

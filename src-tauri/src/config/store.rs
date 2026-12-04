@@ -79,6 +79,15 @@ impl ConfigStore {
         }
     }
 
+    /// `<data>/scripts/main.rhai`, next to the configuration file.
+    pub fn script_path(&self) -> PathBuf {
+        self.path
+            .parent()
+            .unwrap_or_else(|| Path::new("."))
+            .join("scripts")
+            .join("main.rhai")
+    }
+
     pub fn save(&self, mut config: AppConfig) -> Result<(), AppError> {
         let mut state = match self.state.lock() {
             Ok(state) => state,
@@ -154,7 +163,9 @@ mod tests {
     use tempfile::TempDir;
 
     use super::ConfigStore;
-    use crate::config::model::{AppConfig, CommandGroup, CommandItem, LogConfig, Theme, UiConfig};
+    use crate::config::model::{
+        AppConfig, CommandGroup, CommandItem, LogConfig, ScriptConfig, Theme, UiConfig,
+    };
     use crate::transport::config::{
         ForwardConfig, SerialConfig, StopBits, TcpServerConfig, TransportConfig,
     };
@@ -202,6 +213,10 @@ mod tests {
                     note: "回显测试".to_string(),
                 }],
             }],
+            script: ScriptConfig {
+                enabled: true,
+                interval_ms: 2500,
+            },
         }
     }
 
@@ -242,6 +257,7 @@ mod tests {
         );
         assert_eq!(view.config.ui.theme, Theme::Light);
         assert_eq!(view.config.commands, sample_config().commands);
+        assert_eq!(view.config.script, sample_config().script);
     }
 
     #[test]
@@ -261,6 +277,9 @@ mod tests {
         assert!(view.config.commands.is_empty());
         // "自动放行 RX" defaults to on for configs written before it existed.
         assert!(view.config.ui.auto_allow_forward_rx);
+        // Scripts are opt-in: old configs start with them disabled.
+        assert!(!view.config.script.enabled);
+        assert_eq!(view.config.script.interval_ms, 1000);
     }
 
     #[test]

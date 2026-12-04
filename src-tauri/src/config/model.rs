@@ -134,6 +134,26 @@ impl Default for CommandGroup {
     }
 }
 
+/// Optional Rhai send-script configuration. The source itself lives in
+/// `<data>/scripts/main.rhai` so the JSON config stays small.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScriptConfig {
+    /// Whether the script is applied when a non-forward channel opens.
+    pub enabled: bool,
+    /// Timer hook interval in milliseconds; 0 disables `on_timer`.
+    pub interval_ms: u64,
+}
+
+impl Default for ScriptConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            interval_ms: 1000,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AppConfig {
@@ -144,10 +164,13 @@ pub struct AppConfig {
     pub last_forward: Option<ForwardConfig>,
     #[serde(default)]
     pub log: LogConfig,
+    #[serde(default)]
     pub ui: UiConfig,
     /// Reusable send commands (replaces the old automatic send history).
     #[serde(default)]
     pub commands: Vec<CommandGroup>,
+    #[serde(default)]
+    pub script: ScriptConfig,
 }
 
 impl Default for AppConfig {
@@ -159,6 +182,7 @@ impl Default for AppConfig {
             log: LogConfig::default(),
             ui: UiConfig::default(),
             commands: Vec::new(),
+            script: ScriptConfig::default(),
         }
     }
 }

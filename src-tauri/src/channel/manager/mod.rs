@@ -12,6 +12,7 @@ pub use types::{DataChannel, SendDataRequest, SendResult, StatsEvent};
 use std::path::Path;
 use std::time::Duration;
 
+use bytes::Bytes;
 use tauri::{AppHandle, Emitter};
 use tokio::sync::mpsc;
 
@@ -25,6 +26,7 @@ use crate::error::{AppError, ErrorCode};
 use crate::format;
 use crate::ipc::data_frame::{DataFrame, FrameKind};
 use crate::logging::{validate_timestamp_format, LogHandle, LogOptions, LogState};
+use crate::script::{self, ScriptAction, ScriptHost, ScriptOptions, ScriptTarget};
 use crate::transport::config::TransportKind;
 use crate::transport::{
     build_transport, ConnectionInfo, EventSink, ForwardConfig, SendTarget, TaggedEvent,
@@ -61,6 +63,12 @@ pub struct ChannelManager {
     /// When true a newly accepted (or promoted) client automatically receives
     /// RX. Mirrors the "自动放行 RX" checkbox and defaults to on.
     auto_allow_forward_rx: bool,
+    /// Configured send script (source + timer) for non-forward mode.
+    script_options: Option<ScriptOptions>,
+    script_host: Option<ScriptHost>,
+    script_actions_tx: mpsc::UnboundedSender<ScriptAction>,
+    script_actions_rx: mpsc::UnboundedReceiver<ScriptAction>,
+    script_queue_dropped: bool,
     log: Option<LogHandle>,
     log_state: LogState,
     log_options: LogOptions,
@@ -81,6 +89,7 @@ impl ChannelManager {
     pub fn spawn(app: AppHandle) -> ManagerHandle {
         let (command_tx, command_rx) = mpsc::channel(MANAGER_COMMAND_CAPACITY);
         let (event_tx, event_rx) = mpsc::channel(MANAGER_EVENT_CAPACITY);
+        let (script_actions_tx, script_actions_rx) = mpsc::unbounded_channel();
         let manager = Self {
             app,
             command_rx,
@@ -94,6 +103,11 @@ impl ChannelManager {
             display_seq: 1,
             forward_rx_owner: None,
             auto_allow_forward_rx: true,
+            script_options: None,
+            script_host: None,
+            script_actions_tx,
+            script_actions_rx,
+            script_queue_dropped: false,
             log: None,
             log_state: LogState::inactive(),
             log_options: LogOptions::default(),
@@ -123,6 +137,11 @@ impl ChannelManager {
                 event = self.event_rx.recv() => {
                     if let Some(tagged) = event {
                         self.handle_event(tagged.role, tagged.event).await;
+                    }
+                }
+                action = self.script_actions_rx.recv() => {
+                    if let Some(action) = action {
+                        self.handle_script_action(action).await;
                     }
                 }
                 _ = rx_flush.tick() => {
@@ -215,6 +234,10 @@ impl ChannelManager {
                 let result = self.set_auto_allow_forward_rx(enabled);
                 let _ = reply.send(result);
             }
+            ManagerCommand::SetScript { options, reply } => {
+                let result = self.set_script(options);
+                let _ = reply.send(result);
+            }
         }
     }
 
@@ -253,6 +276,7 @@ impl ChannelManager {
                 return Err(error);
             }
         }
+        self.restart_script();
         Ok(snapshot)
     }
 
@@ -292,6 +316,7 @@ impl ChannelManager {
             .retain(|(tail_role, _, _)| *tail_role != role);
         if role == ChannelRole::Primary {
             self.forward_rx_owner = None;
+            self.stop_script();
             if let Some(mut forward) = self.forward.take() {
                 let _ = forward.close().await;
                 self.emit_state(ChannelRole::Forward, ChannelState::Closed, None);
@@ -511,6 +536,116 @@ impl ChannelManager {
             self.assign_forward_rx_to_first();
         }
         self.emit_connections(ChannelRole::Forward);
+        Ok(())
+    }
+
+    fn set_script(&mut self, options: Option<ScriptOptions>) -> Result<(), AppError> {
+        if let Some(options) = &options {
+            script::validate(&options.source)
+                .map_err(|message| AppError::new(ErrorCode::InvalidConfig, message))?;
+        }
+        self.script_options = options;
+        self.restart_script();
+        Ok(())
+    }
+
+    /// Starts or stops the script for the current channel state. Scripts are
+    /// intentionally limited to non-forwarding mode.
+    fn restart_script(&mut self) {
+        self.stop_script();
+        if self.forward.is_some() {
+            return;
+        }
+        let Some(primary) = self.primary.as_ref() else {
+            return;
+        };
+        if primary.state != ChannelState::Open {
+            return;
+        }
+        let Some(options) = self.script_options.clone() else {
+            return;
+        };
+        match ScriptHost::spawn(options, self.script_actions_tx.clone()) {
+            Ok(host) => {
+                self.script_host = Some(host);
+                self.script_queue_dropped = false;
+            }
+            Err(message) => self.emit_notice("error", "script", message, None),
+        }
+    }
+
+    fn stop_script(&mut self) {
+        if let Some(mut host) = self.script_host.take() {
+            host.stop();
+        }
+        self.script_queue_dropped = false;
+    }
+
+    async fn handle_script_action(&mut self, action: ScriptAction) {
+        match action {
+            ScriptAction::Send { target, bytes } => {
+                let target = match target {
+                    ScriptTarget::Active => SendTarget::Active,
+                    ScriptTarget::Connection(id) => SendTarget::Connection(id),
+                };
+                if let Err(error) = self.send_script_payload(target, bytes).await {
+                    self.emit_notice(
+                        "warning",
+                        "scriptSend",
+                        format!("脚本发送失败: {}", error.message),
+                        None,
+                    );
+                }
+            }
+            ScriptAction::Notice { level, message } => {
+                self.emit_notice(&level, "script", message, None);
+            }
+            ScriptAction::Failed { message } => {
+                self.emit_notice("error", "script", message, None);
+                self.stop_script();
+            }
+        }
+    }
+
+    /// Sends raw bytes produced by a script through the primary channel. The
+    /// normal display echo/log entry is kept so script traffic is visible.
+    async fn send_script_payload(
+        &mut self,
+        target: SendTarget,
+        bytes: Vec<u8>,
+    ) -> Result<(), AppError> {
+        self.flush_pending_rx();
+        let payload = Bytes::from(bytes);
+        let seq = self.next_display_seq();
+        let (display, role, connection_id) = {
+            let session = self
+                .primary
+                .as_mut()
+                .ok_or_else(|| AppError::new(ErrorCode::ChannelNotOpen, "当前通道未打开"))?;
+            let start_offset = session.tx_start_offset();
+            let display = session.format_bytes_at(&payload, start_offset);
+            let written = session
+                .send(target, payload)
+                .await
+                .map_err(AppError::from)?;
+            session.record_connection_tx(target, written);
+            let connection_id = match target {
+                SendTarget::Connection(id) => id,
+                _ => 0,
+            };
+            (display, session.role, connection_id)
+        };
+        let sent_at = now_ms();
+        self.log_entry(Direction::Tx, role, connection_id, sent_at, &display);
+        self.send_frame(DataFrame {
+            kind: FrameKind::Entry,
+            role,
+            direction: Direction::Tx,
+            seq,
+            received_at_ms: sent_at,
+            connection_id,
+            payload: display.into_bytes(),
+        });
         Ok(())
     }
 

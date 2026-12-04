@@ -15,6 +15,8 @@ import type {
   LocalAddress,
   LogOptions,
   LogState,
+  ScriptOptions,
+  ScriptView,
   SendDataRequest,
   SendResult,
   SerialPortInfo,
@@ -112,6 +114,22 @@ export async function setForwardDirection(
 
 export async function setAutoAllowForwardRx(enabled: boolean): Promise<void> {
   await invoke('set_auto_allow_forward_rx', { enabled });
+}
+
+export async function loadScript(): Promise<ScriptView> {
+  return invoke<ScriptView>('load_script');
+}
+
+export async function saveScript(request: {
+  source: string;
+  enabled: boolean;
+  intervalMs: number;
+}): Promise<ScriptView> {
+  return invoke<ScriptView>('save_script', { request });
+}
+
+export async function setScript(options: ScriptOptions | null): Promise<void> {
+  await invoke('set_script', { options });
 }
 
 export async function loadConfig(): Promise<ConfigView> {

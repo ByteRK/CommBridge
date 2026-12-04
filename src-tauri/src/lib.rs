@@ -9,6 +9,7 @@ mod error;
 mod format;
 mod ipc;
 mod logging;
+mod script;
 mod transport;
 mod types;
 
@@ -155,6 +156,9 @@ pub fn run() -> tauri::Result<()> {
             commands::log::set_log_options,
             commands::log::pick_log_directory,
             commands::network::list_local_addresses,
+            commands::script::load_script,
+            commands::script::save_script,
+            commands::script::set_script,
             commands::window::set_system_title_bar,
             commands::window::window_minimize,
             commands::window::window_toggle_maximize,
