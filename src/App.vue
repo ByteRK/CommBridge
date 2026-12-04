@@ -26,7 +26,6 @@ import {
   CONFIG_PERSIST_DEBOUNCE_MS,
   DEFAULT_COLUMN_WIDTHS,
   DEFAULT_FONT_SIZE_PX,
-  DEFAULT_PARSER_NAME,
   FLUSH_INTERVAL_MS,
   FONT_SIZE_MAX_PX,
   FONT_SIZE_MIN_PX,
@@ -55,7 +54,6 @@ import {
   disconnectConnection,
   getStats,
   listLocalAddresses,
-  listParsers,
   listSerialPorts,
   loadConfig,
   onAppNotice,
@@ -67,10 +65,11 @@ import {
   pickLogDirectory,
   saveConfig,
   sendData,
+  setAutoAllowForwardRx,
   setBufferLimit,
   setDisplayFormat,
+  setForwardDirection,
   setLogOptions,
-  setParser,
   startLog,
   stopLog,
 } from './services/tauri/channelService';
@@ -91,7 +90,6 @@ import type {
   LineEnding,
   LocalAddress,
   LogState,
-  ParserInfo,
   SerialPortInfo,
   SendTarget,
   Theme,
@@ -140,12 +138,8 @@ const useSystemTitleBar = ref(false);
 const titleBarBusy = ref(false);
 const format = ref<DisplayFormat>('ascii');
 const showHexOffset = ref(false);
-
-// 接收显示解析器：列表来自后端 registry，选择持久化到 config.parser。
-const parserList = ref<ParserInfo[]>([{ name: DEFAULT_PARSER_NAME, label: '透传' }]);
-const parserName = ref(DEFAULT_PARSER_NAME);
-const parserBusy = ref(false);
-const parserError = ref('');
+/** 串口转发服务端：自动把 RX 交给第一台/最早在线设备。 */
+const autoAllowForwardRx = ref(true);
 
 const lineEnding = ref<LineEnding>('none');
 const channelState = ref<ChannelState>('closed');
@@ -216,7 +210,6 @@ const forwardState = ref<ChannelState>('closed');
 const forwardError = ref('');
 const forwardConnections = ref<ConnectionInfo[]>([]);
 const forwardDisconnectingIds = ref<number[]>([]);
-const forwardStats = ref<ChannelStats>(createEmptyStats());
 /** 本次打开实际挂载的转发配置；null 表示未开启转发。 */
 const activeForward = ref<ForwardConfig | null>(null);
 
@@ -227,19 +220,12 @@ const isOpen = computed(() => channelState.value === 'open');
 const isOpening = computed(() => channelState.value === 'opening');
 const supportsConnections = computed(() => supportsConnectionList(transportKind.value));
 const transportLabel = computed(() => TRANSPORT_LABELS[transportKind.value]);
-const parserLabel = computed(
-  () => parserList.value.find((parser) => parser.name === parserName.value)?.label ?? parserName.value,
-);
 
 const formatOptions: SelectOption<DisplayFormat>[] = [
   { value: 'ascii', label: 'ASCII' },
   { value: 'utf8', label: 'UTF-8' },
   { value: 'hex', label: 'HEX' },
 ];
-
-const parserOptions = computed<SelectOption<string>[]>(() =>
-  parserList.value.map((parser) => ({ value: parser.name, label: parser.label })),
-);
 
 const fontSizeOptions: SelectOption<number>[] = FONT_SIZE_OPTIONS.map((size) => ({
   value: size,
@@ -394,12 +380,13 @@ function handleFrame(buffer: ArrayBuffer): void {
             connectionId: frame.connectionId,
             receivedAtMs: frame.receivedAtMs,
             lastReceivedAtMs: frame.receivedAtMs,
+            format: format.value,
             text: frame.text,
           },
           {
             format: format.value,
-            // 透传模式下把短间隔的接收块合并为一段，避免大段内容被拆行。
-            merge: frame.directionIndex === 0 && parserName.value === DEFAULT_PARSER_NAME,
+            // 原始显示：把短间隔的接收块合并为一段，避免大段内容被拆行。
+            merge: frame.directionIndex === 0,
           },
         );
         scheduleFlush();
@@ -439,7 +426,6 @@ function buildAppConfig(): AppConfig {
     schemaVersion: 1,
     lastChannel: buildConfig(),
     lastForward: buildForwardConfig(),
-    parser: parserName.value,
     log: {
       lastDirectory: logLastDirectory.value,
       isTimestampEnabled: logTimestampEnabled.value,
@@ -453,6 +439,7 @@ function buildAppConfig(): AppConfig {
       columnWidthsPx: [columnWidths.value[0], columnWidths.value[1]],
       fontSizePx: fontSizePx.value,
       useSystemTitleBar: useSystemTitleBar.value,
+      autoAllowForwardRx: autoAllowForwardRx.value,
     },
     commands: commandGroups.value.map((group) => ({
       id: group.id,
@@ -497,7 +484,7 @@ function applyConfig(config: AppConfig): void {
   showHexOffset.value = config.ui.showHexOffset;
   useSystemTitleBar.value = config.ui.useSystemTitleBar;
   void syncSystemTitleBar(useSystemTitleBar.value);
-  parserName.value = resolveParserName(config.parser);
+  autoAllowForwardRx.value = config.ui.autoAllowForwardRx;
   bufferLimitMiB.value = config.ui.bufferLimitBytes / MIB_BYTES;
   const widths = config.ui.columnWidthsPx;
   columnWidths.value = [clampLeftColumn(widths[0]), clampRightColumn(widths[1])];
@@ -623,7 +610,6 @@ function resetForwardRuntime(): void {
   forwardError.value = '';
   forwardConnections.value = [];
   forwardDisconnectingIds.value = [];
-  forwardStats.value = createEmptyStats();
 }
 
 async function handleClose(): Promise<void> {
@@ -755,63 +741,41 @@ function handleWindowError(message: string): void {
 }
 
 // ---------------------------------------------------------------------------
-// 接收显示解析器（可插拔管道；只影响显示与日志，不影响传输/转发）
+// 串口转发服务端：设备 TX/RX 开关与自动放行
 // ---------------------------------------------------------------------------
 
-async function loadParsers(): Promise<void> {
+/** 启动时把“自动放行 RX”偏好同步给后端；失败仅行内提示，不阻塞启动。 */
+async function syncAutoAllowForwardRx(): Promise<void> {
   try {
-    const parsers = await listParsers();
-    if (parsers.length > 0) {
-      parserList.value = parsers;
-    }
+    await setAutoAllowForwardRx(autoAllowForwardRx.value);
   } catch (error) {
     noticeMessage.value = describeError(error);
   }
 }
 
-function resolveParserName(name: unknown): string {
-  const candidate = typeof name === 'string' ? name.trim() : '';
-  if (candidate !== '' && parserList.value.some((parser) => parser.name === candidate)) {
-    return candidate;
-  }
-  return DEFAULT_PARSER_NAME;
-}
-
-async function applyParserSelection(name: string): Promise<boolean> {
-  if (parserBusy.value) {
-    return false;
-  }
-  if (name === parserName.value) {
-    return true;
-  }
-  parserBusy.value = true;
-  parserError.value = '';
+async function handleAutoAllowRxChange(enabled: boolean): Promise<void> {
+  autoAllowForwardRx.value = enabled;
+  schedulePersist();
   try {
-    await setParser(name);
-    parserName.value = name;
-    schedulePersist();
-    return true;
+    await setAutoAllowForwardRx(enabled);
   } catch (error) {
-    parserError.value = describeError(error);
-    noticeMessage.value = parserError.value;
-    return false;
-  } finally {
-    parserBusy.value = false;
+    noticeMessage.value = describeError(error);
   }
 }
 
-function handleParserChange(name: string): void {
-  // 失败时 parserName 不会被更新，AppSelect 会继续显示后端仍生效的解析器。
-  void applyParserSelection(name);
+async function handleForwardTxChange(connectionId: number, enabled: boolean): Promise<void> {
+  try {
+    await setForwardDirection(connectionId, enabled, undefined);
+  } catch (error) {
+    noticeMessage.value = describeError(error);
+  }
 }
 
-/** 启动时把配置中的解析器同步给后端；失败仅行内提示，不阻塞启动。 */
-async function syncParserToBackend(): Promise<void> {
+async function handleForwardRxChange(connectionId: number, enabled: boolean): Promise<void> {
   try {
-    await setParser(parserName.value);
+    await setForwardDirection(connectionId, undefined, enabled);
   } catch (error) {
-    parserError.value = describeError(error);
-    noticeMessage.value = parserError.value;
+    noticeMessage.value = describeError(error);
   }
 }
 
@@ -1268,7 +1232,7 @@ async function handleDisconnect(connectionId: number): Promise<void> {
   }
 }
 
-/** 服务端透传模式下断开 forward 通道上的设备。 */
+/** 服务端广播模式下断开 forward 通道上的设备。 */
 async function handleForwardDisconnect(connectionId: number): Promise<void> {
   if (forwardDisconnectingIds.value.includes(connectionId)) {
     return;
@@ -1357,15 +1321,12 @@ async function registerEvents(): Promise<void> {
         activeForward.value = null;
         forwardState.value = 'closed';
         forwardConnections.value = [];
-        forwardStats.value = createEmptyStats();
       }
     }),
     await onStatsUpdated((payload) => {
-      if (payload.role === 'forward') {
-        forwardStats.value = payload.stats;
-        return;
+      if (payload.role === 'primary') {
+        stats.value = payload.stats;
       }
-      stats.value = payload.stats;
     }),
     await onConnectionListChanged((payload) => {
       if (payload.role === 'forward') {
@@ -1405,7 +1366,6 @@ onMounted(async () => {
   } catch (error) {
     noticeMessage.value = describeError(error);
   }
-  await loadParsers();
   await refreshPorts();
   void refreshLocalAddresses();
   try {
@@ -1420,7 +1380,7 @@ onMounted(async () => {
     noticeMessage.value = describeError(error);
   }
   configReady = true;
-  await syncParserToBackend();
+  await syncAutoAllowForwardRx();
   await syncLogOptionsToBackend();
   await syncBufferLimitToBackend();
   try {
@@ -1501,24 +1461,6 @@ onUnmounted(() => {
         <input type="checkbox" :checked="showHexOffset" @change="handleOffsetChange" />
         HEX 偏移
       </label>
-      <label
-        class="toolbar-item parser-item"
-        v-tip="`接收显示解析器：${parserLabel}（只影响显示与日志，不影响传输/转发）`"
-      >
-        解析器
-        <AppSelect
-          class="parser-select"
-          compact
-          :model-value="parserName"
-          :options="parserOptions"
-          :disabled="parserBusy"
-          aria-label="接收显示解析器"
-          @update:model-value="handleParserChange"
-        />
-      </label>
-      <span v-if="parserError" class="parser-error" v-tip="parserError" aria-live="polite">
-        解析器错误
-      </span>
       <span class="divider" />
       <label class="toolbar-item">
         字号
@@ -1674,11 +1616,14 @@ onUnmounted(() => {
           :is-server="forwardIsServer"
           :active="forwardActive"
           :error="forwardError"
-          :stats="forwardStats"
           :connections="forwardConnections"
           :disconnecting-ids="forwardDisconnectingIds"
+          :auto-allow-rx="autoAllowForwardRx"
           :can-disconnect="isOpen"
           @disconnect="handleForwardDisconnect"
+          @tx-change="handleForwardTxChange"
+          @rx-change="handleForwardRxChange"
+          @auto-allow-rx-change="handleAutoAllowRxChange"
         />
         <ConnectionList
           v-else-if="supportsConnections"
@@ -1719,7 +1664,6 @@ onUnmounted(() => {
       :config-path="configPath"
       :forward-active="forwardActive"
       :forward-state="forwardState"
-      :forward-stats="forwardStats"
       :log-state="logState"
       @open-buffer-settings="openBufferDialog"
       @open-log-settings="openLogDialog"
@@ -1865,19 +1809,8 @@ button.close-highlight:hover:not(:disabled) {
   width: 76px;
 }
 
-.parser-select {
-  width: 152px;
-}
-
 .font-select {
   width: 68px;
-}
-
-.parser-error {
-  color: var(--color-danger);
-  font-size: var(--font-size-small);
-  white-space: nowrap;
-  cursor: help;
 }
 
 .state-pill {

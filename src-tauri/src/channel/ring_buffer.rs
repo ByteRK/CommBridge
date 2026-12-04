@@ -93,7 +93,7 @@ impl ChunkRing {
         self.max_bytes
     }
 
-    /// Moves all chunks out (used by replay when re-running the parser).
+    /// Moves all chunks out (used by replay when re-rendering the buffer).
     pub fn take_chunks(&mut self) -> Vec<BufferedChunk> {
         self.total_bytes = 0;
         self.chunks.drain(..).collect()

@@ -17,7 +17,6 @@ const props = defineProps<{
   configPath: string;
   forwardActive: boolean;
   forwardState: ChannelState;
-  forwardStats: ChannelStats;
   logState: LogState;
 }>();
 
@@ -99,10 +98,6 @@ const configText = computed(() =>
       >
         <span class="state-icon">{{ channelStateIcon(forwardState) }}</span> FWD
         {{ channelStateLabel(forwardState) }}
-      </span>
-      <span class="speed">
-        FWD ↓ {{ formatByteCount(forwardStats.rxBytesPerSecond) }}/s ↑
-        {{ formatByteCount(forwardStats.txBytesPerSecond) }}/s
       </span>
     </template>
     <span class="sep" />

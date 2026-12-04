@@ -4,19 +4,16 @@ use bytes::Bytes;
 use tauri::Emitter;
 
 use super::types::{AppNoticeEvent, ChannelStateEvent, ConnectionListEvent, StatsEvent};
-use super::{ChannelManager, PendingRx};
+use super::{enabled_tx_targets, rx_forward_allowed, ChannelManager, PendingRx};
 use crate::channel::ring_buffer::DropNotice;
 use crate::constants::{
-    DISPLAY_BUDGET_BYTES_PER_S, DISPLAY_BUDGET_BURST_BYTES, DISPLAY_LIMIT_NOTICE_INTERVAL_MS,
+    DISPLAY_BUDGET_BURST_BYTES, DISPLAY_BUDGET_BYTES_PER_S, DISPLAY_LIMIT_NOTICE_INTERVAL_MS,
     MAX_PENDING_RX_BYTES, RX_COALESCE_IDLE_MS, RX_COALESCE_MAX_HOLD_MS,
 };
+use crate::error::ErrorCode;
 use crate::ipc::data_frame::{self, DataFrame, FrameKind};
-use crate::parser::Frame;
-use crate::transport::config::TransportKind;
 use crate::transport::{SendTarget, TransportEvent};
-use crate::types::{
-    now_ms, ChannelRole, ChannelState, ConnectionId, Direction, DisplayFormat,
-};
+use crate::types::{now_ms, ChannelRole, ChannelState, ConnectionId, Direction, DisplayFormat};
 
 impl ChannelManager {
     pub(super) async fn handle_event(&mut self, role: ChannelRole, event: TransportEvent) {
@@ -49,7 +46,17 @@ impl ChannelManager {
                         .await;
                 }
             }
-            TransportEvent::ConnectionOpened { info } => {
+            TransportEvent::ConnectionOpened { mut info } => {
+                if role == ChannelRole::Forward && self.forward_is_server() {
+                    // TX broadcasts to every client by default; RX starts off
+                    // until the auto-allow rule or the user picks an owner.
+                    info.tx_enabled = true;
+                    info.rx_enabled = false;
+                    if self.auto_allow_forward_rx && self.forward_rx_owner.is_none() {
+                        info.rx_enabled = true;
+                        self.forward_rx_owner = Some(info.id);
+                    }
+                }
                 if let Some(session) = self.session_mut(role) {
                     session.add_connection(info);
                 }
@@ -59,8 +66,16 @@ impl ChannelManager {
                 connection_id,
                 reason,
             } => {
+                let was_rx_owner =
+                    role == ChannelRole::Forward && self.forward_rx_owner == Some(connection_id);
                 if let Some(session) = self.session_mut(role) {
                     session.remove_connection(connection_id);
+                }
+                if was_rx_owner {
+                    self.forward_rx_owner = None;
+                    if self.auto_allow_forward_rx {
+                        self.assign_forward_rx_to_first();
+                    }
                 }
                 self.emit_connections(role);
                 self.emit_notice("info", "connectionClosed", reason, Some(role));
@@ -88,7 +103,15 @@ impl ChannelManager {
             ChannelRole::Primary => self.forward.is_some(),
             ChannelRole::Forward => self.primary.is_some(),
         };
-        let forward_payload = if needs_forward {
+        // Only the RX owner of a forwarding server writes back to the serial
+        // port. Every other client is still displayed and counted.
+        let rx_allowed = role != ChannelRole::Forward
+            || rx_forward_allowed(
+                self.forward_is_server(),
+                self.forward_rx_owner,
+                connection_id,
+            );
+        let forward_payload = if needs_forward && rx_allowed {
             Some(bytes.clone())
         } else {
             None
@@ -133,7 +156,11 @@ impl ChannelManager {
                 bytes: bytes.to_vec(),
             });
         }
-        let total: usize = self.pending_rx.iter().map(|pending| pending.bytes.len()).sum();
+        let total: usize = self
+            .pending_rx
+            .iter()
+            .map(|pending| pending.bytes.len())
+            .sum();
         if total >= MAX_PENDING_RX_BYTES {
             self.flush_pending_rx();
         }
@@ -172,9 +199,7 @@ impl ChannelManager {
         if let Some(index) = self
             .utf8_tails
             .iter()
-            .position(|(tail_role, tail_conn, _)| {
-                *tail_role == role && *tail_conn == connection_id
-            })
+            .position(|(tail_role, tail_conn, _)| *tail_role == role && *tail_conn == connection_id)
         {
             return self.utf8_tails.swap_remove(index).2;
         }
@@ -188,9 +213,7 @@ impl ChannelManager {
         if let Some((_, _, existing)) = self
             .utf8_tails
             .iter_mut()
-            .find(|(tail_role, tail_conn, _)| {
-                *tail_role == role && *tail_conn == connection_id
-            })
+            .find(|(tail_role, tail_conn, _)| *tail_role == role && *tail_conn == connection_id)
         {
             *existing = tail;
         } else {
@@ -202,7 +225,7 @@ impl ChannelManager {
         self.utf8_tails.clear();
     }
 
-    /// Incremental UTF-8 decoding across coalescing/parser boundaries. Returns
+    /// Incremental UTF-8 decoding across coalescing boundaries. Returns
     /// the displayable text and stores an incomplete trailing code point for the
     /// next chunk instead of rendering replacement characters.
     fn decode_utf8_stream(
@@ -246,21 +269,21 @@ impl ChannelManager {
         output
     }
 
-    /// Formats one parser frame for display/log. UTF-8 uses the streaming decoder
-    /// so a multibyte character split across chunks is not corrupted.
-    fn format_frame_text(
+    /// Formats one received chunk for display/log. UTF-8 uses the streaming
+    /// decoder so a multibyte character split across chunks is not corrupted.
+    fn format_chunk_text(
         &mut self,
         role: ChannelRole,
         connection_id: ConnectionId,
-        frame: &Frame,
-        chunk_start_offset: u64,
+        payload: &[u8],
+        start_offset: u64,
     ) -> Option<String> {
         let format = self.session(role).map(|session| session.format)?;
         if format == DisplayFormat::Utf8 {
-            Some(self.decode_utf8_stream(role, connection_id, &frame.payload))
+            Some(self.decode_utf8_stream(role, connection_id, payload))
         } else {
             self.session(role)
-                .map(|session| session.format_frame(frame, chunk_start_offset))
+                .map(|session| session.format_bytes_at(payload, start_offset))
         }
     }
 
@@ -288,38 +311,32 @@ impl ChannelManager {
         received_at_ms: u64,
     ) {
         let base_seq = self.next_display_seq();
-        let mut parsed_frames = Vec::new();
         let mut chunk_start_offset = 0_u64;
+        let mut payload = Bytes::new();
+        let mut format = DisplayFormat::Ascii;
         let mut drop_notice = None;
         if let Some(session) = self.session_mut(role) {
             let chunk = session.make_rx_chunk(base_seq, bytes, received_at_ms, connection_id);
             chunk_start_offset = chunk.start_offset;
-            parsed_frames = session.feed_parser(&chunk);
+            payload = chunk.payload.clone();
+            format = session.format;
             drop_notice = session.push_chunk(chunk);
         }
-        let mut first_frame = true;
-        for frame in parsed_frames {
-            let Some(text) =
-                self.format_frame_text(role, connection_id, &frame, chunk_start_offset)
-            else {
-                break;
-            };
-            if text.is_empty() {
-                continue;
-            }
-            let seq = if first_frame {
-                first_frame = false;
-                base_seq
-            } else {
-                self.next_display_seq()
-            };
+        let text = if format == DisplayFormat::Utf8 {
+            self.decode_utf8_stream(role, connection_id, &payload)
+        } else {
+            self.session(role)
+                .map(|session| session.format_bytes_at(&payload, chunk_start_offset))
+                .unwrap_or_default()
+        };
+        if !text.is_empty() {
             self.log_entry(Direction::Rx, role, connection_id, received_at_ms, &text);
             if self.take_display_budget(text.len(), role) {
                 self.send_frame(DataFrame {
                     kind: FrameKind::Entry,
                     role,
                     direction: Direction::Rx,
-                    seq,
+                    seq: base_seq,
                     received_at_ms,
                     connection_id,
                     payload: text.into_bytes(),
@@ -332,22 +349,60 @@ impl ChannelManager {
     }
 
     /// Raw bidirectional passthrough: primary RX goes to the forward leg and
-    /// forward RX goes back to the primary transport. Parser/formatting never
-    /// touches forwarded bytes.
+    /// forward RX goes back to the primary transport. Formatting never touches
+    /// forwarded bytes.
     async fn forward_payload(&mut self, origin: ChannelRole, payload: Bytes) {
         let target_role = match origin {
             ChannelRole::Primary => ChannelRole::Forward,
             ChannelRole::Forward => ChannelRole::Primary,
         };
+
+        // Serial -> clients: honour every client's TX switch. Sending one copy
+        // per enabled client keeps per-device byte counters accurate; the
+        // overall serial-side statistics are already counted once on the
+        // primary session.
+        if target_role == ChannelRole::Forward && self.forward_is_server() {
+            let ids: Vec<ConnectionId> = self
+                .forward
+                .as_ref()
+                .map(|session| enabled_tx_targets(&session.connections))
+                .unwrap_or_default();
+            for id in ids {
+                let result = {
+                    let Some(session) = self.session_mut(target_role) else {
+                        return;
+                    };
+                    session
+                        .send(SendTarget::Connection(id), payload.clone())
+                        .await
+                };
+                match result {
+                    Ok(written) => {
+                        if let Some(session) = self.session_mut(target_role) {
+                            session.record_connection_tx(SendTarget::Connection(id), written);
+                        }
+                    }
+                    Err(error) if error.code == ErrorCode::ConnectionNotFound => {
+                        // The client disappeared between collecting the ids and
+                        // writing this chunk; the disconnect event cleans up.
+                    }
+                    Err(error) => {
+                        self.emit_notice(
+                            "warning",
+                            "forwardFailed",
+                            format!("FORWARD 通道转发到连接 {id} 失败: {}", error.message),
+                            Some(target_role),
+                        );
+                    }
+                }
+            }
+            return;
+        }
+
         let result = {
             let Some(session) = self.session_mut(target_role) else {
                 return;
             };
-            // A forwarding server with no connected device drops silently
-            // instead of raising one error per received packet.
-            if session.kind == TransportKind::TcpServer && session.connections.is_empty() {
-                return;
-            }
             session.send(SendTarget::Active, payload).await
         };
         if let Err(error) = result {
@@ -385,19 +440,19 @@ impl ChannelManager {
         );
     }
 
-    /// Clears the UI and re-runs the active parser over all retained raw chunks,
-    /// also refreshing each chunk's display sequence so later drop notices stay
-    /// consistent. Frames are streamed out as they are produced: a full 64 MiB
-    /// buffer would otherwise be formatted twice and held in memory at once.
+    /// Clears the UI and re-renders all retained raw chunks, refreshing each
+    /// chunk's display sequence so later drop notices stay consistent. Frames
+    /// are streamed out as they are produced: a full 64 MiB buffer would
+    /// otherwise be formatted twice and held in memory at once.
     pub(super) fn replay_all(&mut self) {
         self.flush_pending_rx();
         self.clear_utf8_tails();
         self.send_reset();
         for role in [ChannelRole::Primary, ChannelRole::Forward] {
-            let Some(chunks) = self.session_mut(role).map(|session| {
-                session.reset_parser();
-                session.ring.take_chunks()
-            }) else {
+            let Some(chunks) = self
+                .session_mut(role)
+                .map(|session| session.ring.take_chunks())
+            else {
                 continue;
             };
             for mut chunk in chunks {
@@ -407,39 +462,27 @@ impl ChannelManager {
                 let received_at_ms = chunk.received_at_ms;
                 let connection_id = chunk.connection_id;
                 let direction = chunk.direction;
-                let mut parsed = Vec::new();
-                if let Some(session) = self.session_mut(role) {
-                    parsed = session.feed_parser(&chunk);
-                }
+                let payload = chunk.payload.clone();
                 if let Some(session) = self.session_mut(role) {
                     let _ = session.push_chunk(chunk);
                 }
-                let mut first_frame = true;
-                for frame in parsed {
-                    let Some(text) =
-                        self.format_frame_text(role, connection_id, &frame, chunk_start_offset)
-                    else {
-                        break;
-                    };
-                    if text.is_empty() {
-                        continue;
-                    }
-                    let seq = if first_frame {
-                        first_frame = false;
-                        base_seq
-                    } else {
-                        self.next_display_seq()
-                    };
-                    self.send_frame(DataFrame {
-                        kind: FrameKind::Entry,
-                        role,
-                        direction,
-                        seq,
-                        received_at_ms,
-                        connection_id,
-                        payload: text.into_bytes(),
-                    });
+                let Some(text) =
+                    self.format_chunk_text(role, connection_id, &payload, chunk_start_offset)
+                else {
+                    continue;
+                };
+                if text.is_empty() {
+                    continue;
                 }
+                self.send_frame(DataFrame {
+                    kind: FrameKind::Entry,
+                    role,
+                    direction,
+                    seq: base_seq,
+                    received_at_ms,
+                    connection_id,
+                    payload: text.into_bytes(),
+                });
             }
         }
         self.send_frame(DataFrame {
@@ -497,7 +540,9 @@ impl ChannelManager {
         self.emit_notice(
             "warning",
             "displayLimited",
-            format!("数据速率过高，显示已限流（跳过 {dropped} 字节）；原始数据仍保留在缓冲区与日志中"),
+            format!(
+                "数据速率过高，显示已限流（跳过 {dropped} 字节）；原始数据仍保留在缓冲区与日志中"
+            ),
             Some(role),
         );
     }
@@ -506,7 +551,10 @@ impl ChannelManager {
         let mut drop_channel = false;
         if let Some(channel) = self.data_channel.as_ref() {
             let bytes = data_frame::encode(&frame);
-            if channel.send(tauri::ipc::InvokeResponseBody::Raw(bytes)).is_err() {
+            if channel
+                .send(tauri::ipc::InvokeResponseBody::Raw(bytes))
+                .is_err()
+            {
                 drop_channel = true;
             }
         }
@@ -536,12 +584,7 @@ impl ChannelManager {
         }
     }
 
-    pub(super) fn emit_state(
-        &self,
-        role: ChannelRole,
-        state: ChannelState,
-        error: Option<String>,
-    ) {
+    pub(super) fn emit_state(&self, role: ChannelRole, state: ChannelState, error: Option<String>) {
         let _ = self.app.emit(
             "channel_state_changed",
             ChannelStateEvent { role, state, error },

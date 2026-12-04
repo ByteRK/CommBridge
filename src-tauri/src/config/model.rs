@@ -3,7 +3,6 @@
 use serde::{Deserialize, Serialize};
 
 use crate::constants::{DEFAULT_BUFFER_LIMIT_BYTES, LOG_DEFAULT_TIMESTAMP_FORMAT};
-use crate::parser::DEFAULT_PARSER;
 use crate::transport::{ForwardConfig, TransportConfig};
 use crate::types::DisplayFormat;
 
@@ -24,6 +23,11 @@ fn default_column_widths_px() -> [u32; 2] {
 
 fn default_font_size_px() -> u32 {
     13
+}
+
+/// The "自动放行 RX" preference for serial-forwarding servers defaults to on.
+fn default_auto_allow_forward_rx() -> bool {
+    true
 }
 
 /// Custom (frameless) titlebar is the default; users can switch back to the
@@ -49,6 +53,10 @@ pub struct UiConfig {
     /// When true the OS titlebar is kept; otherwise the app draws its own.
     #[serde(default = "default_use_system_title_bar")]
     pub use_system_title_bar: bool,
+    /// Serial-forwarding server: automatically give RX to the first connected
+    /// device and hand it over when that device disconnects.
+    #[serde(default = "default_auto_allow_forward_rx")]
+    pub auto_allow_forward_rx: bool,
 }
 
 impl Default for UiConfig {
@@ -61,6 +69,7 @@ impl Default for UiConfig {
             column_widths_px: default_column_widths_px(),
             font_size_px: default_font_size_px(),
             use_system_title_bar: default_use_system_title_bar(),
+            auto_allow_forward_rx: default_auto_allow_forward_rx(),
         }
     }
 }
@@ -81,10 +90,6 @@ impl Default for LogConfig {
             timestamp_format: LOG_DEFAULT_TIMESTAMP_FORMAT.to_string(),
         }
     }
-}
-
-fn default_parser_name() -> String {
-    DEFAULT_PARSER.to_string()
 }
 
 /// One reusable composer command. `content` is inserted into the send box as-is;
@@ -137,8 +142,6 @@ pub struct AppConfig {
     pub last_channel: Option<TransportConfig>,
     #[serde(default)]
     pub last_forward: Option<ForwardConfig>,
-    #[serde(default = "default_parser_name")]
-    pub parser: String,
     #[serde(default)]
     pub log: LogConfig,
     pub ui: UiConfig,
@@ -153,7 +156,6 @@ impl Default for AppConfig {
             schema_version: 1,
             last_channel: None,
             last_forward: None,
-            parser: default_parser_name(),
             log: LogConfig::default(),
             ui: UiConfig::default(),
             commands: Vec::new(),

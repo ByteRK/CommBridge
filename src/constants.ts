@@ -3,9 +3,6 @@
 /** UI 版本号（与 package.json / Cargo.toml / tauri.conf.json 保持一致）。 */
 export const APP_VERSION = '1.0.0';
 
-/** 默认接收显示解析器名称（与后端 parser registry 保持一致）。 */
-export const DEFAULT_PARSER_NAME = 'passThrough';
-
 /** 接收缓冲批量刷新间隔；高频数据不进入 Vue 深层响应式。 */
 export const FLUSH_INTERVAL_MS = 30;
 

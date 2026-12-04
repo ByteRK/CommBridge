@@ -32,6 +32,12 @@ pub struct ConnectionInfo {
     pub state: ConnectionState,
     pub rx_bytes: u64,
     pub tx_bytes: u64,
+    /// Serial-forwarding server only: whether serial data is written to this
+    /// client. Always true for non-forwarding servers.
+    pub tx_enabled: bool,
+    /// Serial-forwarding server only: whether this client's RX is forwarded to
+    /// the serial port. At most one client is enabled at a time.
+    pub rx_enabled: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

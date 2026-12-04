@@ -66,8 +66,8 @@ const baudOptions: SelectOption<number>[] = SERIAL_BAUD_PRESETS.map((value) => (
 
 const forwardModeOptions: SelectOption<ForwardMode>[] = [
   { value: 'off', label: '关闭' },
-  { value: 'directed', label: '定向转发（TCP 客户端 / 串口）' },
-  { value: 'server', label: '服务端透传（TCP 服务端）' },
+  { value: 'directed', label: '定向转发' },
+  { value: 'server', label: '服务端广播' },
 ];
 
 const forwardTargetKindOptions: SelectOption<ForwardTargetKind>[] = [
@@ -437,6 +437,9 @@ function handleForwardTargetKindChange(value: ForwardTargetKind): void {
               :disabled="disabled"
             />
           </label>
+          <p class="forward-hint">
+            接入设备默认接收串口 TX；RX 在右侧设备列表选择，同一时间最多一台回传。
+          </p>
         </template>
 
         <p v-if="forwardIssue" class="forward-error">{{ forwardIssue }}</p>
@@ -752,5 +755,12 @@ function handleForwardTargetKindChange(value: ForwardTargetKind): void {
   margin: 0 0 var(--space-1);
   color: var(--color-danger);
   font-size: var(--font-size-small);
+}
+
+.forward-hint {
+  margin: 0 0 var(--space-1);
+  color: var(--color-text-muted);
+  font-size: var(--font-size-2xs);
+  line-height: 1.5;
 }
 </style>

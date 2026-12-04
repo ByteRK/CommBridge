@@ -25,7 +25,7 @@
 
 压测驱动是仓库内的独立子 crate `tools/stress`（`cargo build --release` 单独构建，**不是** `src-tauri` 的 workspace 成员，`npm run tauri build` 与 CI 都不会编译它）。
 
-它不绕过产品逻辑：启动真实的 `CommBridge.exe`，通过 WebView2 DevTools 协议调用 Tauri IPC（`open_channel` / `send_data` / `get_stats`），所有数据都走「传输 → Session → 环形缓冲 → Parser → 格式化 → 二进制 IPC → UI」的完整路径；内存与句柄由 `OpenProcess` + `GetProcessMemoryInfo` + `GetProcessHandleCount` 直接采样目标进程。
+它不绕过产品逻辑：启动真实的 `CommBridge.exe`，通过 WebView2 DevTools 协议调用 Tauri IPC（`open_channel` / `send_data` / `get_stats`），所有数据都走「传输 → Session → 环形缓冲 → 格式化 → 二进制 IPC → UI」的完整路径；内存与句柄由 `OpenProcess` + `GetProcessMemoryInfo` + `GetProcessHandleCount` 直接采样目标进程。
 
 ```powershell
 # 构建压测驱动（只做一次）
@@ -139,7 +139,7 @@ CH340 的 TX 在高波特率下明显偏低，且**帧越大达成率越高**（
 ## 6. 结论
 
 - 在 ≤6 MB/s 的持续接收速率下（串口、常见 TCP 调试、WebSocket 调试均远低于此），内存、句柄、UI 响应均稳定，**满足长时间挂机调试**。
-- 超过 6 MB/s 时显示会主动限流并给出 `displayLimited` 提示，**原始字节仍完整保存在接收缓冲与日志中**，可通过切换格式/解析器回放查看，不会 OOM。
+- 超过 6 MB/s 时显示会主动限流并给出 `displayLimited` 提示，**原始字节仍完整保存在接收缓冲与日志中**，不会 OOM；被限流跳过的显示内容不会自动补显示。
 - 真实串口在 115200 下可达线速的 81%–99%；921600 下建议发送 ≥8 KiB 的整块数据。
 - 服务端 512 并发连接下内存/句柄线性增长且可完全回收；WebSocket 的「只允许一台设备」约束在压测中被实际验证。
 

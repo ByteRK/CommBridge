@@ -153,6 +153,8 @@ pub(crate) fn connection_info(id: ConnectionId, label: String) -> ConnectionInfo
         state: ConnectionState::Connected,
         rx_bytes: 0,
         tx_bytes: 0,
+        tx_enabled: true,
+        rx_enabled: true,
     }
 }
 

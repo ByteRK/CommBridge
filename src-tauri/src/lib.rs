@@ -9,7 +9,6 @@ mod error;
 mod format;
 mod ipc;
 mod logging;
-mod parser;
 mod transport;
 mod types;
 
@@ -144,6 +143,8 @@ pub fn run() -> tauri::Result<()> {
             commands::channel::set_display_format,
             commands::channel::clear_buffer,
             commands::channel::disconnect_connection,
+            commands::channel::set_forward_direction,
+            commands::channel::set_auto_allow_forward_rx,
             commands::channel::get_stats,
             commands::channel::set_buffer_limit,
             commands::serial::list_serial_ports,
@@ -154,8 +155,6 @@ pub fn run() -> tauri::Result<()> {
             commands::log::set_log_options,
             commands::log::pick_log_directory,
             commands::network::list_local_addresses,
-            commands::parser::list_parsers,
-            commands::parser::set_parser,
             commands::window::set_system_title_bar,
             commands::window::window_minimize,
             commands::window::window_toggle_maximize,

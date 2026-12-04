@@ -56,7 +56,8 @@ pub async fn set_display_format(
     state
         .manager
         .set_format(request.role, request.format, request.show_hex_offset)
-        .await}
+        .await
+}
 
 #[tauri::command]
 pub async fn clear_buffer(state: State<'_, AppState>, role: ChannelRole) -> Result<(), AppError> {
@@ -70,6 +71,27 @@ pub async fn disconnect_connection(
     connection_id: ConnectionId,
 ) -> Result<(), AppError> {
     state.manager.disconnect(role, connection_id).await
+}
+
+#[tauri::command]
+pub async fn set_forward_direction(
+    state: State<'_, AppState>,
+    connection_id: ConnectionId,
+    tx_enabled: Option<bool>,
+    rx_enabled: Option<bool>,
+) -> Result<(), AppError> {
+    state
+        .manager
+        .set_forward_direction(connection_id, tx_enabled, rx_enabled)
+        .await
+}
+
+#[tauri::command]
+pub async fn set_auto_allow_forward_rx(
+    state: State<'_, AppState>,
+    enabled: bool,
+) -> Result<(), AppError> {
+    state.manager.set_auto_allow_forward_rx(enabled).await
 }
 
 #[tauri::command]

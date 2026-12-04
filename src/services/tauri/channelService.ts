@@ -15,7 +15,6 @@ import type {
   LocalAddress,
   LogOptions,
   LogState,
-  ParserInfo,
   SendDataRequest,
   SendResult,
   SerialPortInfo,
@@ -99,12 +98,20 @@ export async function listLocalAddresses(): Promise<LocalAddress[]> {
   return invoke<LocalAddress[]>('list_local_addresses');
 }
 
-export async function listParsers(): Promise<ParserInfo[]> {
-  return invoke<ParserInfo[]>('list_parsers');
+export async function setForwardDirection(
+  connectionId: number,
+  txEnabled?: boolean,
+  rxEnabled?: boolean,
+): Promise<void> {
+  await invoke('set_forward_direction', {
+    connectionId,
+    txEnabled: txEnabled ?? null,
+    rxEnabled: rxEnabled ?? null,
+  });
 }
 
-export async function setParser(name: string): Promise<void> {
-  await invoke('set_parser', { name });
+export async function setAutoAllowForwardRx(enabled: boolean): Promise<void> {
+  await invoke('set_auto_allow_forward_rx', { enabled });
 }
 
 export async function loadConfig(): Promise<ConfigView> {

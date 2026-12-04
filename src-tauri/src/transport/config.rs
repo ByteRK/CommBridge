@@ -189,7 +189,9 @@ impl ForwardConfig {
 
 #[cfg(test)]
 mod tests {
-    use super::{ForwardConfig, ForwardTarget, SerialConfig, StopBits, Parity, FlowControl, TransportConfig};
+    use super::{
+        FlowControl, ForwardConfig, ForwardTarget, Parity, SerialConfig, StopBits, TransportConfig,
+    };
 
     fn serial(port_name: &str) -> SerialConfig {
         SerialConfig {
@@ -208,7 +210,7 @@ mod tests {
             target: super::TcpServerConfig {
                 bind_address: "0.0.0.0".to_string(),
                 listen_port: 9001,
-                max_connections: Some(1),
+                max_connections: None,
             },
         };
         let tcp_source = TransportConfig::TcpServer(super::TcpServerConfig {

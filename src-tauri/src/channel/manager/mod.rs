@@ -25,13 +25,12 @@ use crate::error::{AppError, ErrorCode};
 use crate::format;
 use crate::ipc::data_frame::{DataFrame, FrameKind};
 use crate::logging::{validate_timestamp_format, LogHandle, LogOptions, LogState};
-use crate::parser::{self, Parser};
+use crate::transport::config::TransportKind;
 use crate::transport::{
-    build_transport, EventSink, ForwardConfig, SendTarget, TaggedEvent, TransportConfig,
+    build_transport, ConnectionInfo, EventSink, ForwardConfig, SendTarget, TaggedEvent,
+    TransportConfig,
 };
-use crate::types::{
-    now_ms, ChannelRole, ChannelState, ConnectionId, Direction, DisplayFormat,
-};
+use crate::types::{now_ms, ChannelRole, ChannelState, ConnectionId, Direction, DisplayFormat};
 
 /// Received bytes waiting for the coalescing window to close. Consecutive
 /// chunks from the same role/connection are appended to one entry, so a serial
@@ -56,7 +55,12 @@ pub struct ChannelManager {
     data_channel: Option<DataChannel>,
     buffer_limit: usize,
     display_seq: u64,
-    parser_name: String,
+    /// Serial-forwarding server: the client whose RX is currently forwarded to
+    /// the serial port. `None` means every client is display-only.
+    forward_rx_owner: Option<ConnectionId>,
+    /// When true a newly accepted (or promoted) client automatically receives
+    /// RX. Mirrors the "自动放行 RX" checkbox and defaults to on.
+    auto_allow_forward_rx: bool,
     log: Option<LogHandle>,
     log_state: LogState,
     log_options: LogOptions,
@@ -88,7 +92,8 @@ impl ChannelManager {
             buffer_limit: DEFAULT_BUFFER_LIMIT_BYTES
                 .clamp(MIN_BUFFER_LIMIT_BYTES, MAX_BUFFER_LIMIT_BYTES),
             display_seq: 1,
-            parser_name: parser::DEFAULT_PARSER.to_string(),
+            forward_rx_owner: None,
+            auto_allow_forward_rx: true,
             log: None,
             log_state: LogState::inactive(),
             log_options: LogOptions::default(),
@@ -197,8 +202,17 @@ impl ChannelManager {
                 let result = self.set_log_options(options);
                 let _ = reply.send(result);
             }
-            ManagerCommand::SetParser { name, reply } => {
-                let result = self.set_parser(name);
+            ManagerCommand::SetForwardDirection {
+                connection_id,
+                tx_enabled,
+                rx_enabled,
+                reply,
+            } => {
+                let result = self.set_forward_direction(connection_id, tx_enabled, rx_enabled);
+                let _ = reply.send(result);
+            }
+            ManagerCommand::SetAutoAllowForwardRx { enabled, reply } => {
+                let result = self.set_auto_allow_forward_rx(enabled);
                 let _ = reply.send(result);
             }
         }
@@ -211,6 +225,7 @@ impl ChannelManager {
     ) -> Result<ChannelSnapshot, AppError> {
         self.flush_pending_rx();
         self.close_all().await;
+        self.forward_rx_owner = None;
         if let Some(forward_config) = &forward {
             forward_config
                 .validate_against(&config)
@@ -218,13 +233,7 @@ impl ChannelManager {
         }
         let kind = config.kind();
         let transport = build_transport(kind)?;
-        let mut session = Session::new(
-            ChannelRole::Primary,
-            kind,
-            transport,
-            self.buffer_limit,
-            self.build_parser(),
-        );
+        let mut session = Session::new(ChannelRole::Primary, kind, transport, self.buffer_limit);
         let sink = EventSink::new(ChannelRole::Primary, self.event_tx.clone());
         if let Err(error) = session.open(config, sink).await {
             self.emit_state(
@@ -248,16 +257,11 @@ impl ChannelManager {
     }
 
     async fn open_forward(&mut self, config: ForwardConfig) -> Result<(), AppError> {
+        self.forward_rx_owner = None;
         let transport_config = config.to_transport_config();
         let kind = transport_config.kind();
         let transport = build_transport(kind)?;
-        let mut session = Session::new(
-            ChannelRole::Forward,
-            kind,
-            transport,
-            self.buffer_limit,
-            self.build_parser(),
-        );
+        let mut session = Session::new(ChannelRole::Forward, kind, transport, self.buffer_limit);
         if let Some(primary) = self.primary.as_ref() {
             session.format = primary.format;
             session.show_hex_offset = primary.show_hex_offset;
@@ -284,13 +288,17 @@ impl ChannelManager {
 
     async fn close_role(&mut self, role: ChannelRole) -> Result<(), AppError> {
         self.flush_pending_rx();
-        self.utf8_tails.retain(|(tail_role, _, _)| *tail_role != role);
+        self.utf8_tails
+            .retain(|(tail_role, _, _)| *tail_role != role);
         if role == ChannelRole::Primary {
+            self.forward_rx_owner = None;
             if let Some(mut forward) = self.forward.take() {
                 let _ = forward.close().await;
                 self.emit_state(ChannelRole::Forward, ChannelState::Closed, None);
                 self.emit_connections(ChannelRole::Forward);
             }
+        } else {
+            self.forward_rx_owner = None;
         }
         let Some(mut session) = self.session_take(role) else {
             return Ok(());
@@ -301,10 +309,7 @@ impl ChannelManager {
         result
     }
 
-    async fn send_payload(
-        &mut self,
-        request: SendDataRequest,
-    ) -> Result<SendResult, AppError> {
+    async fn send_payload(&mut self, request: SendDataRequest) -> Result<SendResult, AppError> {
         // Flush queued RX first so the TX echo appears after data that actually
         // arrived earlier instead of jumping ahead of the coalescing window.
         self.flush_pending_rx();
@@ -361,6 +366,11 @@ impl ChannelManager {
         format: DisplayFormat,
         show_hex_offset: bool,
     ) -> Result<(), AppError> {
+        // "Only new data": flush whatever already arrived under the old format,
+        // then switch without replaying the retained buffer. This keeps the
+        // receive/send echo history intact instead of resetting the UI.
+        self.flush_pending_rx();
+        self.clear_utf8_tails();
         let mut any = false;
         for role in [ChannelRole::Primary, ChannelRole::Forward] {
             if let Some(session) = self.session_mut(role) {
@@ -372,7 +382,6 @@ impl ChannelManager {
         if !any {
             return Err(AppError::new(ErrorCode::ChannelNotOpen, "当前通道未打开"));
         }
-        self.replay_all();
         Ok(())
     }
 
@@ -443,23 +452,83 @@ impl ChannelManager {
         seq
     }
 
-    fn build_parser(&self) -> Box<dyn Parser> {
-        parser::build_parser(&self.parser_name).unwrap_or_else(|_| parser::default_parser())
+    /// True when the forwarding leg is a TCP server (serial-forward passthrough).
+    fn forward_is_server(&self) -> bool {
+        self.forward
+            .as_ref()
+            .is_some_and(|session| session.kind == TransportKind::TcpServer)
     }
 
-    /// Swaps the display parser for both channels and re-runs it over retained
-    /// raw data so the receive window stays consistent.
-    fn set_parser(&mut self, name: String) -> Result<(), AppError> {
-        parser::build_parser(&name)?;
-        self.parser_name = name;
-        for role in [ChannelRole::Primary, ChannelRole::Forward] {
-            let parser = parser::build_parser(&self.parser_name)?;
-            if let Some(session) = self.session_mut(role) {
-                session.set_parser(parser);
+    /// Updates the per-client TX/RX switches of the forwarding server. RX is
+    /// exclusive: enabling it for one client disables it for every other.
+    fn set_forward_direction(
+        &mut self,
+        connection_id: ConnectionId,
+        tx_enabled: Option<bool>,
+        rx_enabled: Option<bool>,
+    ) -> Result<(), AppError> {
+        if !self.forward_is_server() {
+            return Err(AppError::new(
+                ErrorCode::UnsupportedOperation,
+                "仅串口转发的服务端模式支持设备方向控制",
+            ));
+        }
+        let session = self
+            .forward
+            .as_mut()
+            .ok_or_else(|| AppError::new(ErrorCode::ChannelNotOpen, "转发通道未打开"))?;
+        let Some(index) = session
+            .connections
+            .iter()
+            .position(|connection| connection.id == connection_id)
+        else {
+            return Err(AppError::new(
+                ErrorCode::ConnectionNotFound,
+                format!("连接 {connection_id} 不存在或已断开"),
+            ));
+        };
+        if let Some(enabled) = tx_enabled {
+            session.connections[index].tx_enabled = enabled;
+        }
+        if let Some(enabled) = rx_enabled {
+            if enabled {
+                assign_rx_exclusive(&mut session.connections, connection_id);
+                self.forward_rx_owner = Some(connection_id);
+            } else {
+                session.connections[index].rx_enabled = false;
+                if self.forward_rx_owner == Some(connection_id) {
+                    self.forward_rx_owner = None;
+                }
             }
         }
-        self.replay_all();
+        self.emit_connections(ChannelRole::Forward);
         Ok(())
+    }
+
+    fn set_auto_allow_forward_rx(&mut self, enabled: bool) -> Result<(), AppError> {
+        self.auto_allow_forward_rx = enabled;
+        if enabled {
+            self.assign_forward_rx_to_first();
+        }
+        self.emit_connections(ChannelRole::Forward);
+        Ok(())
+    }
+
+    /// Gives RX to the earliest connected client when nobody owns it and the
+    /// "自动放行 RX" option is enabled. Called on connect, disconnect and when
+    /// the option is switched on; a manually selected owner is never stolen.
+    fn assign_forward_rx_to_first(&mut self) {
+        if self.forward_rx_owner.is_some() || !self.forward_is_server() {
+            return;
+        }
+        let Some(session) = self.forward.as_mut() else {
+            return;
+        };
+        let Some(owner_id) = session.connections.first().map(|connection| connection.id) else {
+            return;
+        };
+        assign_rx_exclusive(&mut session.connections, owner_id);
+        self.forward_rx_owner = Some(owner_id);
     }
 
     fn set_buffer_limit(&mut self, limit_bytes: usize) -> Result<(), AppError> {
@@ -483,14 +552,14 @@ impl ChannelManager {
 
     fn start_log(&mut self, directory: String) -> Result<LogState, AppError> {
         if directory.trim().is_empty() {
-            return Err(AppError::new(
-                ErrorCode::InvalidConfig,
-                "请先选择日志目录",
-            ));
+            return Err(AppError::new(ErrorCode::InvalidConfig, "请先选择日志目录"));
         }
         self.stop_log();
-        let handle =
-            LogHandle::spawn(self.app.clone(), Path::new(directory.trim()), self.log_options.clone())?;
+        let handle = LogHandle::spawn(
+            self.app.clone(),
+            Path::new(directory.trim()),
+            self.log_options.clone(),
+        )?;
         self.log_state = LogState {
             is_active: true,
             directory: Some(handle.directory().display().to_string()),
@@ -574,14 +643,51 @@ impl ChannelManager {
             );
         }
     }
+}
 
+/// Marks `owner` as the only RX-enabled connection. Kept as a free function so
+/// the exclusivity rule is unit-testable without a running manager/app handle.
+fn assign_rx_exclusive(connections: &mut [ConnectionInfo], owner: ConnectionId) {
+    for connection in connections {
+        connection.rx_enabled = connection.id == owner;
+    }
+}
+
+/// Clients that should receive a serial TX chunk (turn off TX to exclude one).
+fn enabled_tx_targets(connections: &[ConnectionInfo]) -> Vec<ConnectionId> {
+    connections
+        .iter()
+        .filter(|connection| connection.tx_enabled)
+        .map(|connection| connection.id)
+        .collect()
+}
+
+/// Only the RX owner of a forwarding server writes back to the serial port.
+fn rx_forward_allowed(
+    is_forward_server: bool,
+    owner: Option<ConnectionId>,
+    connection_id: ConnectionId,
+) -> bool {
+    !is_forward_server || owner == Some(connection_id)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::SendDataRequest;
-    use crate::transport::SendTarget;
-    use crate::types::{ChannelRole, DisplayFormat, LineEnding};
+    use super::{assign_rx_exclusive, enabled_tx_targets, rx_forward_allowed, SendDataRequest};
+    use crate::transport::{ConnectionInfo, SendTarget};
+    use crate::types::{ChannelRole, ConnectionId, ConnectionState, DisplayFormat, LineEnding};
+
+    fn connection(id: ConnectionId, tx_enabled: bool, rx_enabled: bool) -> ConnectionInfo {
+        ConnectionInfo {
+            id,
+            label: format!("192.0.2.{id}:5000"),
+            state: ConnectionState::Connected,
+            rx_bytes: 0,
+            tx_bytes: 0,
+            tx_enabled,
+            rx_enabled,
+        }
+    }
 
     #[test]
     fn send_target_wire_format_matches_frontend() {
@@ -640,5 +746,67 @@ mod tests {
             server.to_transport_config(),
             crate::transport::TransportConfig::TcpServer(_)
         ));
+    }
+
+    #[test]
+    fn rx_assignment_is_exclusive() {
+        let mut connections = vec![
+            connection(1, true, true),
+            connection(2, true, false),
+            connection(3, true, false),
+        ];
+        assign_rx_exclusive(&mut connections, 2);
+        assert!(!connections[0].rx_enabled);
+        assert!(connections[1].rx_enabled);
+        assert!(!connections[2].rx_enabled);
+
+        let mut connections = vec![connection(1, true, true), connection(2, true, false)];
+        assign_rx_exclusive(&mut connections, 1);
+        assert!(connections[0].rx_enabled);
+        assert!(!connections[1].rx_enabled);
+    }
+
+    #[test]
+    fn earliest_connection_becomes_rx_owner_after_handover() {
+        let mut connections = vec![
+            connection(1, true, true),
+            connection(2, true, false),
+            connection(3, true, false),
+        ];
+        assign_rx_exclusive(&mut connections, 1);
+        connections.remove(0);
+        let next = connections.first().map(|connection| connection.id);
+        assert_eq!(next, Some(2));
+        assign_rx_exclusive(&mut connections, next.unwrap_or_default());
+        assert!(connections[0].rx_enabled);
+        assert!(!connections[1].rx_enabled);
+    }
+
+    #[test]
+    fn connection_info_wire_format_includes_direction_switches() {
+        let value = serde_json::to_value(connection(7, false, true)).expect("serialize");
+        assert_eq!(value["txEnabled"], false);
+        assert_eq!(value["rxEnabled"], true);
+        assert_eq!(value["id"], 7);
+    }
+
+    #[test]
+    fn tx_targets_skip_disabled_clients() {
+        let connections = vec![
+            connection(1, true, false),
+            connection(2, false, false),
+            connection(3, true, true),
+        ];
+        assert_eq!(enabled_tx_targets(&connections), vec![1, 3]);
+        assert!(enabled_tx_targets(&[]).is_empty());
+    }
+
+    #[test]
+    fn rx_is_forwarded_only_for_the_owner() {
+        assert!(rx_forward_allowed(true, Some(2), 2));
+        assert!(!rx_forward_allowed(true, Some(2), 1));
+        assert!(!rx_forward_allowed(true, None, 1));
+        // Directed forwarding has no per-client owner and keeps the old path.
+        assert!(rx_forward_allowed(false, None, 1));
     }
 }

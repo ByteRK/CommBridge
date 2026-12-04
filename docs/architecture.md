@@ -17,7 +17,6 @@ graph TD
   subgraph L1["能力层"]
     fmt[format]
     ipc[ipc]
-    parser[parser]
     logging[logging]
     config[config]
     transp[transport]
@@ -34,27 +33,22 @@ graph TD
   cmds --> mgr
   cmds --> config
   cmds --> logging
-  cmds --> parser
   mgr --> sess
   mgr --> fmt
   mgr --> ipc
-  mgr --> parser
   mgr --> logging
   mgr --> transp
   sess --> fmt
-  sess --> parser
   sess --> transp
   config --> transp
-  config --> parser
   transp --> types
-  parser --> types
   logging --> types
   fmt --> types
   ipc --> types
   mgr --> types
 ```
 
-依赖方向严格单向：`L3 → L2 → L1 → L0`。`transport` 不依赖 `channel`，`parser` 不依赖 `transport`，所以新增一种传输或一种解析器都不会波及另一端。
+依赖方向严格单向：`L3 → L2 → L1 → L0`。`transport` 不依赖 `channel`，新增一种传输不会波及编排层以上的代码。
 
 ## 2. 目录
 
@@ -64,7 +58,6 @@ graph TD
 | `src-tauri/src/channel/` | `Session`（传输 + 环形缓冲 + 统计 + 格式）、`ring_buffer`、`stats`、`manager`（单任务 actor：命令、事件、合并、转发、日志、统计发射） |
 | `src-tauri/src/format/` | ASCII / UTF-8 / HEX 编解码、HEX 校验、偏移与换行 |
 | `src-tauri/src/ipc/` | 二进制数据帧（`DataFrame`）编解码，高频数据不经过 JSON |
-| `src-tauri/src/parser/` | 可插拔解析管道（透传、STX/ETX 示例） |
 | `src-tauri/src/logging/` | 独立写线程、队列满丢弃、实例目录与文件命名 |
 | `src-tauri/src/config/` | 配置模型、原子写入、只读目录降级与迁移 |
 | `src-tauri/src/commands/` | Tauri command 薄封装，无业务逻辑 |
@@ -85,7 +78,6 @@ transport I/O task
   -> TransportEvent::Data（原始 chunk）
   -> Manager.handle_rx
        -> Session.ring（保留原始 chunk，供缓冲丢弃与重放）
-       -> Parser.feed(chunk) -> Frame[]
        -> Formatter（ASCII / UTF-8 / HEX + 偏移开关）
        -> IPC Entry 帧 -> UI 接收窗口
        -> LogWriter（同一份 payload 文本 + 日志前缀）
@@ -96,7 +88,8 @@ transport I/O task
 - **合并窗口**：25 ms 空闲或 100 ms 上限触发一次合并，把串口「一次读 1 字节」变成一行显示，而不是一行一字节。
 - **UTF-8 流式解码**：跨 chunk 的多字节字符会暂存尾部，不会被替换成乱码。
 - **显示限流**：显示通道有 6 MiB/s 的令牌桶。超过预算的帧只跳过显示，原始字节仍在环形缓冲与日志里，并给出一次 `displayLimited` 提示——这样洪水流量不会把 WebView 撑爆。
-- **转发优先**：串口转发直接透传原始字节，不经过 Parser 与 Formatter，也不等待合并窗口。
+- **只影响新数据**：切换显示格式/HEX 偏移不会重放或清空历史，只对之后收到的数据生效。
+- **转发优先**：串口转发直接透传原始字节，不经过 Formatter，也不等待合并窗口。
 
 ## 5. 关键接口
 
@@ -109,16 +102,9 @@ pub trait Transport: Send {
     async fn close(&mut self) -> Result<(), TransportError>;
     async fn disconnect(&mut self, connection_id: ConnectionId) -> Result<(), TransportError>;
 }
-
-// parser/mod.rs
-pub trait Parser: Send {
-    fn name(&self) -> &'static str;
-    fn feed(&mut self, chunk: ChunkView<'_>, frames: &mut Vec<Frame>);
-    fn reset(&mut self);
-}
 ```
 
-新增传输：实现 `Transport` 并在 `build_transport` 加一个分支。新增解析器：实现 `Parser` 并在 `parser::build_parser` 注册，UI 与传输层都不用改（见 [parsers.md](parsers.md)）。
+新增传输：实现 `Transport` 并在 `build_transport` 加一个分支，UI 与编排层都不用改。
 
 ## 6. 前端
 
@@ -128,4 +114,4 @@ pub trait Parser: Send {
 
 ## 7. 与旧文档的关系
 
-本文合并了已删除的 `docs/phase-0-architecture.md`（阶段 0 的临时接口草案）。草案中的 `Channel/Session`、`Parser` 接口在实现过程中做了收敛（例如 `Parser` 改为 `feed(chunk, frames)` 以支持跨 chunk 半帧），这里以最终代码为准，避免两份架构说明长期不同步。
+本文合并了已删除的 `docs/phase-0-architecture.md`（阶段 0 的临时接口草案）。草案中的 `Channel/Session`、`Parser` 接口在实现过程中做过收敛；当前版本起为保持工具简单，解析器管道已整体移除，接收窗口直接显示原始字节。这里以最终代码为准，避免两份架构说明长期不同步。

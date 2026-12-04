@@ -20,6 +20,10 @@ const props = withDefaults(
     showBroadcast?: boolean;
     /** 是否显示“发送到此处”目标选择按钮（转发连接列表不需要）。 */
     showTargetActions?: boolean;
+    /** 串口转发服务端：显示每设备 TX/RX 开关与“自动放行 RX”。 */
+    directionControls?: boolean;
+    /** “自动放行 RX”复选框状态。 */
+    autoAllowRx?: boolean;
     emptyText?: string;
     emptyHint?: string;
   }>(),
@@ -27,6 +31,8 @@ const props = withDefaults(
     heading: '连接',
     showBroadcast: true,
     showTargetActions: true,
+    directionControls: false,
+    autoAllowRx: true,
     emptyText: '暂无连接设备',
     emptyHint: '当前传输类型无连接列表（服务端模式适用）',
   },
@@ -35,6 +41,9 @@ const props = withDefaults(
 const emit = defineEmits<{
   (event: 'target-change', target: SendTarget): void;
   (event: 'disconnect', connectionId: number): void;
+  (event: 'tx-change', connectionId: number, enabled: boolean): void;
+  (event: 'rx-change', connectionId: number, enabled: boolean): void;
+  (event: 'auto-allow-rx-change', enabled: boolean): void;
 }>();
 
 const isBroadcast = computed(() => props.target === 'broadcast');
@@ -61,22 +70,51 @@ function disconnect(connectionId: number): void {
   }
   emit('disconnect', connectionId);
 }
+
+function toggleTx(connection: ConnectionInfo): void {
+  emit('tx-change', connection.id, !connection.txEnabled);
+}
+
+function toggleRx(connection: ConnectionInfo): void {
+  emit('rx-change', connection.id, !connection.rxEnabled);
+}
+
+function handleAutoAllowRxChange(event: Event): void {
+  const target = event.target as HTMLInputElement | null;
+  emit('auto-allow-rx-change', target?.checked ?? false);
+}
 </script>
 
 <template>
   <section class="connection-panel">
     <div class="panel-head">
       <h3>{{ heading }} <span class="count">{{ connections.length }}</span></h3>
-      <button
-        v-if="showBroadcast"
-        class="ghost small"
-        :class="{ active: isBroadcast }"
-        :disabled="!supportsConnections"
-        v-tip="'把发送目标切换为“全部连接”'"
-        @click="toggleBroadcast"
-      >
-        全部连接
-      </button>
+      <span class="head-actions">
+        <label
+          v-if="directionControls"
+          class="auto-rx"
+          v-tip="'新设备接入时自动放行 RX；持有者断开后自动交给最早接入的在线设备'"
+        >
+          <input
+            type="checkbox"
+            :checked="autoAllowRx"
+            :disabled="!supportsConnections"
+            aria-label="自动放行 RX"
+            @change="handleAutoAllowRxChange"
+          />
+          自动放行 RX
+        </label>
+        <button
+          v-if="showBroadcast"
+          class="ghost small"
+          :class="{ active: isBroadcast }"
+          :disabled="!supportsConnections"
+          v-tip="'把发送目标切换为“全部连接”'"
+          @click="toggleBroadcast"
+        >
+          全部连接
+        </button>
+      </span>
     </div>
 
     <p v-if="!supportsConnections" class="muted empty">
@@ -90,7 +128,10 @@ function disconnect(connectionId: number): void {
         v-for="connection in connections"
         :key="connection.id"
         class="card connection-row"
-        :class="{ 'is-target': showTargetActions && isTarget(connection.id) }"
+        :class="{
+          'is-target': showTargetActions && isTarget(connection.id),
+          'is-rx-owner': directionControls && connection.rxEnabled,
+        }"
       >
         <div class="row-top">
           <span class="conn-label" v-tip="connection.label">{{ connection.label }}</span>
@@ -103,6 +144,32 @@ function disconnect(connectionId: number): void {
           <span>收 {{ formatByteCount(connection.rxBytes) }}</span>
           <span>发 {{ formatByteCount(connection.txBytes) }}</span>
           <span v-if="showTargetActions && isTarget(connection.id)" class="target-tag">发送目标</span>
+        </div>
+        <div v-if="directionControls" class="direction-row">
+          <span class="direction-label">方向</span>
+          <button
+            type="button"
+            class="dir-toggle"
+            :class="{ active: connection.txEnabled }"
+            :aria-pressed="connection.txEnabled"
+            :disabled="!isOpen"
+            v-tip="connection.txEnabled ? '串口数据会广播给该设备，点击关闭' : '串口数据不会发给该设备，点击打开'"
+            @click="toggleTx(connection)"
+          >
+            TX
+          </button>
+          <button
+            type="button"
+            class="dir-toggle rx"
+            :class="{ active: connection.rxEnabled }"
+            :aria-pressed="connection.rxEnabled"
+            :disabled="!isOpen"
+            v-tip="connection.rxEnabled ? '该设备的数据会写入串口，点击关闭（仅显示）' : '该设备的数据只显示，不写入串口；点击设为 RX 来源'"
+            @click="toggleRx(connection)"
+          >
+            RX
+          </button>
+          <span v-if="!connection.rxEnabled" class="only-display">仅显示</span>
         </div>
         <div class="row-actions">
           <button
@@ -136,6 +203,22 @@ function disconnect(connectionId: number): void {
   min-height: 0;
 }
 
+.head-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.auto-rx {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--color-text-muted);
+  font-size: var(--font-size-small);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
 .connection-rows {
   list-style: none;
   display: flex;
@@ -155,6 +238,11 @@ function disconnect(connectionId: number): void {
 .connection-row.is-target {
   border-color: var(--color-accent);
   box-shadow: inset 2px 0 0 var(--color-accent);
+}
+
+.connection-row.is-rx-owner {
+  border-color: var(--color-success);
+  box-shadow: inset 2px 0 0 var(--color-success);
 }
 
 .row-top {
@@ -212,6 +300,65 @@ function disconnect(connectionId: number): void {
   color: var(--color-accent);
   font-size: var(--font-size-2xs);
   line-height: 14px;
+}
+
+.direction-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+
+.direction-label {
+  color: var(--color-text-muted);
+  font-size: var(--font-size-small);
+}
+
+.dir-toggle {
+  min-width: 34px;
+  height: 19px;
+  padding: 0 6px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--color-text-muted);
+  font-family: var(--font-mono);
+  font-size: var(--font-size-2xs);
+  line-height: 17px;
+  cursor: pointer;
+}
+
+.dir-toggle:hover {
+  color: var(--color-text);
+  border-color: var(--color-border-strong);
+}
+
+.dir-toggle.active {
+  border-color: var(--color-accent);
+  background: rgba(74, 158, 255, 0.14);
+  color: var(--color-accent);
+}
+
+.dir-toggle.rx.active {
+  border-color: var(--color-success);
+  background: rgba(76, 175, 80, 0.12);
+  color: var(--color-success);
+}
+
+.dir-toggle:focus-visible {
+  outline: 1px solid var(--color-accent);
+  outline-offset: 1px;
+}
+
+.dir-toggle:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.only-display {
+  margin-left: auto;
+  color: var(--color-text-muted);
+  font-size: var(--font-size-2xs);
 }
 
 .row-actions {

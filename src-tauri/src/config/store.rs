@@ -154,9 +154,7 @@ mod tests {
     use tempfile::TempDir;
 
     use super::ConfigStore;
-    use crate::config::model::{
-        AppConfig, CommandGroup, CommandItem, LogConfig, Theme, UiConfig,
-    };
+    use crate::config::model::{AppConfig, CommandGroup, CommandItem, LogConfig, Theme, UiConfig};
     use crate::transport::config::{
         ForwardConfig, SerialConfig, StopBits, TcpServerConfig, TransportConfig,
     };
@@ -177,10 +175,9 @@ mod tests {
                 target: TcpServerConfig {
                     bind_address: "127.0.0.1".to_string(),
                     listen_port: 9001,
-                    max_connections: Some(1),
+                    max_connections: None,
                 },
             }),
-            parser: "frameDelimiterExample".to_string(),
             log: LogConfig {
                 last_directory: Some("D:/Logs".to_string()),
                 is_timestamp_enabled: false,
@@ -194,6 +191,7 @@ mod tests {
                 column_widths_px: [240, 300],
                 font_size_px: 15,
                 use_system_title_bar: true,
+                auto_allow_forward_rx: true,
             },
             commands: vec![CommandGroup {
                 id: 1,
@@ -228,7 +226,6 @@ mod tests {
         let view = reopened.view();
         assert_eq!(view.config.last_channel, sample_config().last_channel);
         assert_eq!(view.config.last_forward, sample_config().last_forward);
-        assert_eq!(view.config.parser, sample_config().parser);
         assert_eq!(view.config.log, sample_config().log);
         assert_eq!(
             view.config.ui.buffer_limit_bytes,
@@ -252,7 +249,7 @@ mod tests {
         let directory = test_dir();
         std::fs::write(
             directory.path().join("commbridge.config.json"),
-            br#"{"schemaVersion":1,"lastChannel":null,"lastForward":null,"parser":"passThrough","log":{"lastDirectory":null,"isTimestampEnabled":true,"timestampFormat":"%H:%M:%S%.3f"},"ui":{"theme":"dark","format":"ascii","showHexOffset":false,"bufferLimitBytes":4194304,"columnWidthsPx":[264,288],"fontSizePx":13}}"#,
+            br#"{"schemaVersion":1,"lastChannel":null,"lastForward":null,"log":{"lastDirectory":null,"isTimestampEnabled":true,"timestampFormat":"%H:%M:%S%.3f"},"ui":{"theme":"dark","format":"ascii","showHexOffset":false,"bufferLimitBytes":4194304,"columnWidthsPx":[264,288],"fontSizePx":13}}"#,
         )
         .expect("write legacy config");
         let store = ConfigStore::new(directory.path());
@@ -262,6 +259,8 @@ mod tests {
         assert!(!view.config.ui.use_system_title_bar);
         // Legacy configs have no commands; they default to an empty list.
         assert!(view.config.commands.is_empty());
+        // "自动放行 RX" defaults to on for configs written before it existed.
+        assert!(view.config.ui.auto_allow_forward_rx);
     }
 
     #[test]

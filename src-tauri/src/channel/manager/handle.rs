@@ -2,9 +2,7 @@
 
 use tokio::sync::{mpsc, oneshot};
 
-use crate::channel::manager::types::{
-    DataChannel, SendDataRequest, SendResult, StatsEvent,
-};
+use crate::channel::manager::types::{DataChannel, SendDataRequest, SendResult, StatsEvent};
 use crate::channel::session::ChannelSnapshot;
 use crate::error::AppError;
 use crate::logging::{LogOptions, LogState};
@@ -57,8 +55,14 @@ pub enum ManagerCommand {
         options: LogOptions,
         reply: oneshot::Sender<Result<LogState, AppError>>,
     },
-    SetParser {
-        name: String,
+    SetForwardDirection {
+        connection_id: ConnectionId,
+        tx_enabled: Option<bool>,
+        rx_enabled: Option<bool>,
+        reply: oneshot::Sender<Result<(), AppError>>,
+    },
+    SetAutoAllowForwardRx {
+        enabled: bool,
         reply: oneshot::Sender<Result<(), AppError>>,
     },
     GetStats {
@@ -86,9 +90,7 @@ impl ManagerHandle {
             .send(command)
             .await
             .map_err(|_| AppError::internal("通道管理器已停止"))?;
-        receiver
-            .await
-            .map_err(|_| AppError::internal(missing))?
+        receiver.await.map_err(|_| AppError::internal(missing))?
     }
 
     pub async fn attach_data_channel(&self, channel: DataChannel) -> Result<(), AppError> {
@@ -186,12 +188,8 @@ impl ManagerHandle {
 
     pub async fn get_stats(&self) -> Result<StatsEvent, AppError> {
         let (reply, receiver) = oneshot::channel();
-        self.request(
-            ManagerCommand::GetStats { reply },
-            receiver,
-            "统计无响应",
-        )
-        .await
+        self.request(ManagerCommand::GetStats { reply }, receiver, "统计无响应")
+            .await
     }
 
     pub async fn set_buffer_limit(&self, limit_bytes: usize) -> Result<(), AppError> {
@@ -234,12 +232,32 @@ impl ManagerHandle {
         .await
     }
 
-    pub async fn set_parser(&self, name: String) -> Result<(), AppError> {
+    pub async fn set_forward_direction(
+        &self,
+        connection_id: ConnectionId,
+        tx_enabled: Option<bool>,
+        rx_enabled: Option<bool>,
+    ) -> Result<(), AppError> {
         let (reply, receiver) = oneshot::channel();
         self.request(
-            ManagerCommand::SetParser { name, reply },
+            ManagerCommand::SetForwardDirection {
+                connection_id,
+                tx_enabled,
+                rx_enabled,
+                reply,
+            },
             receiver,
-            "切换解析器无响应",
+            "设置设备转发方向无响应",
+        )
+        .await
+    }
+
+    pub async fn set_auto_allow_forward_rx(&self, enabled: bool) -> Result<(), AppError> {
+        let (reply, receiver) = oneshot::channel();
+        self.request(
+            ManagerCommand::SetAutoAllowForwardRx { enabled, reply },
+            receiver,
+            "设置自动放行 RX 无响应",
         )
         .await
     }

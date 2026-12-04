@@ -11,7 +11,7 @@ import type {
   TransportKind,
 } from './ipc';
 
-/** 串口转发模式：关闭 / 定向转发 / 服务端透传。 */
+/** 串口转发模式：关闭 / 定向转发 / 服务端广播。 */
 export type ForwardMode = 'off' | 'directed' | 'server';
 /** 定向转发的目标类型。 */
 export type ForwardTargetKind = 'tcpClient' | 'serial';
@@ -312,7 +312,7 @@ export function applyTransportConfig(draft: TransportDraft, config: TransportCon
 export const FORWARD_MODE_LABELS: Record<ForwardMode, string> = {
   off: '关闭',
   directed: '定向转发',
-  server: '服务端透传',
+  server: '服务端广播',
 };
 
 /** 表单草稿 → IPC ForwardConfig；模式为关闭时返回 null（open_channel 传 null）。 */
@@ -327,7 +327,7 @@ export function draftToForwardConfig(draft: TransportDraft): ForwardConfig | nul
         kind: 'tcpServer',
         bindAddress: draft.forwardServerBindAddress.trim(),
         listenPort: clampInt(draft.forwardServerListenPort, 1, 65535, 7001),
-        maxConnections: 1,
+        maxConnections: null,
       },
     };
   }

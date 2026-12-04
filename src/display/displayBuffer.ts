@@ -11,13 +11,15 @@ export interface DisplayBlock {
   receivedAtMs: number;
   /** 本块最后一个数据片段的时间，用于判断是否属于同一段接收。 */
   lastReceivedAtMs: number;
+  /** 生成该块时使用的显示格式；格式切换后不跨格式合并。 */
+  format: DisplayFormat;
   text: string;
 }
 
 export interface AppendOptions {
   /** 当前显示格式；HEX 片段合并时补空格。 */
   format?: DisplayFormat;
-  /** 仅解析器为透传、接收方向时合并。 */
+  /** 仅接收方向合并，避免把独立的发送回显拼在一起。 */
   merge?: boolean;
 }
 
@@ -48,6 +50,7 @@ export class DisplayBuffer {
         last.roleIndex === block.roleIndex &&
         last.directionIndex === block.directionIndex &&
         last.connectionId === block.connectionId &&
+        last.format === block.format &&
         block.receivedAtMs >= last.lastReceivedAtMs &&
         block.receivedAtMs - last.lastReceivedAtMs <= MERGE_GAP_MS &&
         last.text.length + block.text.length <= MAX_MERGED_CHARS

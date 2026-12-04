@@ -133,6 +133,10 @@ export interface ConnectionInfo {
   state: ConnectionState;
   rxBytes: number;
   txBytes: number;
+  /** 串口转发服务端：是否把串口数据写给该客户端；其他模式恒为 true。 */
+  txEnabled: boolean;
+  /** 串口转发服务端：是否把该客户端的 RX 转发给串口；同一时间最多一台。 */
+  rxEnabled: boolean;
 }
 
 export interface ChannelSnapshot {
@@ -192,6 +196,8 @@ export interface UiConfig {
   fontSizePx: number;
   /** true 使用系统标题栏；false（默认）使用无边框自绘标题栏。 */
   useSystemTitleBar: boolean;
+  /** 串口转发服务端：新设备接入时自动放行 RX，持有者断开后自动接管。 */
+  autoAllowForwardRx: boolean;
 }
 
 export interface LogConfig {
@@ -231,16 +237,10 @@ export interface LocalAddress {
   interface: string;
 }
 
-export interface ParserInfo {
-  name: string;
-  label: string;
-}
-
 export interface AppConfig {
   schemaVersion: number;
   lastChannel: TransportConfig | null;
   lastForward: ForwardConfig | null;
-  parser: string;
   log: LogConfig;
   ui: UiConfig;
   /** 常用指令（替代原发送历史）。旧配置缺失时按空列表处理。 */

@@ -3,39 +3,54 @@ import { computed } from 'vue';
 import ConnectionList from './ConnectionList.vue';
 import type {
   ChannelState,
-  ChannelStats,
   ConnectionInfo,
   SendTarget,
 } from '../types/ipc';
 import {
   channelStateIcon,
   channelStateLabel,
-  formatByteCount,
 } from '../utils/format';
 
 const props = defineProps<{
   state: ChannelState;
-  /** 定向转发 / 服务端透传。 */
+  /** 定向转发 / 服务端广播。 */
   modeLabel: string;
   targetSummary: string;
   isServer: boolean;
   /** 转发通道是否已实际打开（activeForward != null）。 */
   active: boolean;
   error: string;
-  stats: ChannelStats;
   connections: ConnectionInfo[];
   disconnectingIds: number[];
+  /** “自动放行 RX”复选框状态。 */
+  autoAllowRx: boolean;
   canDisconnect: boolean;
 }>();
 
 const emit = defineEmits<{
   (event: 'disconnect', connectionId: number): void;
+  (event: 'tx-change', connectionId: number, enabled: boolean): void;
+  (event: 'rx-change', connectionId: number, enabled: boolean): void;
+  (event: 'auto-allow-rx-change', enabled: boolean): void;
 }>();
 
 /** 转发连接不参与发送目标选择，占位传入 inactive。 */
 const NO_TARGET: SendTarget = 'active';
 
 const visibleError = computed(() => (props.state === 'error' ? props.error : ''));
+const hasRxOwner = computed(() => props.connections.some((connection) => connection.rxEnabled));
+
+function handleTxChange(connectionId: number, enabled: boolean): void {
+  emit('tx-change', connectionId, enabled);
+}
+
+function handleRxChange(connectionId: number, enabled: boolean): void {
+  emit('rx-change', connectionId, enabled);
+}
+
+function handleAutoAllowRxChange(enabled: boolean): void {
+  emit('auto-allow-rx-change', enabled);
+}
 </script>
 
 <template>
@@ -53,20 +68,19 @@ const visibleError = computed(() => (props.state === 'error' ? props.error : '')
         <span class="summary-key">{{ isServer ? '监听' : '目标' }}</span>
         <span class="summary-value">{{ targetSummary }}</span>
       </div>
-      <div class="stat-chips">
+      <div v-if="isServer && active" class="stat-chips">
         <span class="stat-chip">
-          <span class="stat-label">收</span>
-          <b>{{ formatByteCount(stats.rxBytesTotal) }}</b>
-        </span>
-        <span class="stat-chip">
-          <span class="stat-label">发</span>
-          <b>{{ formatByteCount(stats.txBytesTotal) }}</b>
-        </span>
-        <span v-if="isServer && active" class="stat-chip">
           <span class="stat-label">设备</span>
-          <b>{{ connections.length }}/1</b>
+          <b>{{ connections.length }} 台</b>
+        </span>
+        <span class="stat-chip">
+          <span class="stat-label">RX</span>
+          <b>{{ hasRxOwner ? '1 台回传' : '无来源' }}</b>
         </span>
       </div>
+      <p v-if="isServer && active && connections.length > 0 && !hasRxOwner" class="hint rx-hint">
+        没有 RX 来源：设备数据只显示，不写入串口。
+      </p>
     </div>
 
     <p v-if="visibleError" class="error" v-tip="error">{{ error }}</p>
@@ -83,8 +97,13 @@ const visibleError = computed(() => (props.state === 'error' ? props.error : '')
       heading="转发连接"
       :show-broadcast="false"
       :show-target-actions="false"
+      :direction-controls="true"
+      :auto-allow-rx="autoAllowRx"
       empty-text="等待设备接入"
       @disconnect="emit('disconnect', $event)"
+      @tx-change="handleTxChange"
+      @rx-change="handleRxChange"
+      @auto-allow-rx-change="handleAutoAllowRxChange"
     />
   </section>
 </template>
@@ -195,6 +214,10 @@ const visibleError = computed(() => (props.state === 'error' ? props.error : '')
 .stat-chip b {
   color: var(--color-text);
   font-weight: 600;
+}
+
+.rx-hint {
+  margin: 0;
 }
 
 .error {
