@@ -281,6 +281,13 @@ const scriptOptions = computed<SelectOption<string>[]>(() => {
 });
 
 /**
+ * 按钮上的“已启用”外观只表达“现在真的在跑”：
+ * 转发模式下脚本会被后端停掉，此时即使配置里仍是启用状态也不该高亮，
+ * 否则会误以为脚本还在运行。
+ */
+const scriptActive = computed(() => props.scriptEnabled && props.scriptAvailable);
+
+/**
  * HEX 模式下实时规范化：大写 + 每字节空格，并映射光标/选区。
  *
  * 这里同步写回 textarea，而不是等 Vue 重新渲染后再定位：格式化结果可能
@@ -514,18 +521,24 @@ onBeforeUnmount(() => {
         <button
           type="button"
           class="ghost small has-icon"
-          :class="{ active: scriptEnabled }"
+          :class="{ active: scriptActive }"
           :disabled="!scriptAvailable || scripts.length === 0"
-          :aria-label="scriptEnabled ? '停止当前脚本' : '启用当前脚本'"
-          v-tip="scriptAvailable ? '启用或停止当前脚本' : '转发模式下脚本不启用'"
+          :aria-label="scriptActive ? '停止当前脚本' : '启用当前脚本'"
+          v-tip="
+            scriptAvailable
+              ? '启用或停止当前脚本'
+              : scriptEnabled
+                ? '转发模式下脚本暂停，关闭转发后自动恢复'
+                : '转发模式下脚本不启用'
+          "
           @click="toggleScriptEnabled"
         >
           <span
             class="icon"
-            :class="scriptEnabled ? 'icon-stop' : 'icon-play'"
+            :class="scriptActive ? 'icon-stop' : 'icon-play'"
             aria-hidden="true"
           />
-          {{ scriptEnabled ? '停止' : '启用' }}
+          {{ scriptActive ? '停止' : '启用' }}
         </button>
       </span>
 
