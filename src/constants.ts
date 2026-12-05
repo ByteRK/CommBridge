@@ -1,7 +1,7 @@
 // 前端常量：高频刷新间隔、配置持久化防抖、布局与字号等。
 
 /** UI 版本号（与 package.json / Cargo.toml / tauri.conf.json 保持一致）。 */
-export const APP_VERSION = '1.2.0';
+export const APP_VERSION = '1.3.0';
 
 /** 接收缓冲批量刷新间隔；高频数据不进入 Vue 深层响应式。 */
 export const FLUSH_INTERVAL_MS = 30;
