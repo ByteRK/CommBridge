@@ -59,6 +59,9 @@ pub struct ChannelManager {
     data_channel: Option<DataChannel>,
     buffer_limit: usize,
     display_seq: u64,
+    /// Monotonic id assigned to each new session; transport events carry it so
+    /// the manager can ignore late events from a replaced session.
+    next_generation: u64,
     /// Serial-forwarding server: the client whose RX is currently forwarded to
     /// the serial port. `None` means every client is display-only.
     forward_rx_owner: Option<ConnectionId>,
@@ -105,6 +108,7 @@ impl ChannelManager {
             buffer_limit: DEFAULT_BUFFER_LIMIT_BYTES
                 .clamp(MIN_BUFFER_LIMIT_BYTES, MAX_BUFFER_LIMIT_BYTES),
             display_seq: 1,
+            next_generation: 0,
             forward_rx_owner: None,
             auto_allow_forward_rx: true,
             script_options,
@@ -140,7 +144,7 @@ impl ChannelManager {
                 }
                 event = self.event_rx.recv() => {
                     if let Some(tagged) = event {
-                        self.handle_event(tagged.role, tagged.event).await;
+                        self.handle_event(tagged.role, tagged.generation, tagged.event).await;
                     }
                 }
                 action = self.script_actions_rx.recv() => {
@@ -263,8 +267,11 @@ impl ChannelManager {
         }
         let kind = config.kind();
         let transport = build_transport(kind)?;
+        let generation = self.next_generation();
         let mut session = Session::new(ChannelRole::Primary, kind, transport, self.buffer_limit);
-        let sink = EventSink::new(ChannelRole::Primary, self.event_tx.clone());
+        session.generation = generation;
+        let sink =
+            EventSink::with_generation(ChannelRole::Primary, self.event_tx.clone(), generation);
         if let Err(error) = session.open(config, sink).await {
             self.emit_state(
                 ChannelRole::Primary,
@@ -292,12 +299,15 @@ impl ChannelManager {
         let transport_config = config.to_transport_config();
         let kind = transport_config.kind();
         let transport = build_transport(kind)?;
+        let generation = self.next_generation();
         let mut session = Session::new(ChannelRole::Forward, kind, transport, self.buffer_limit);
+        session.generation = generation;
         if let Some(primary) = self.primary.as_ref() {
             session.format = primary.format;
             session.show_hex_offset = primary.show_hex_offset;
         }
-        let sink = EventSink::new(ChannelRole::Forward, self.event_tx.clone());
+        let sink =
+            EventSink::with_generation(ChannelRole::Forward, self.event_tx.clone(), generation);
         if let Err(error) = session.open(transport_config, sink).await {
             self.emit_state(
                 ChannelRole::Forward,
@@ -483,6 +493,11 @@ impl ChannelManager {
         let seq = self.display_seq;
         self.display_seq = self.display_seq.saturating_add(1);
         seq
+    }
+
+    fn next_generation(&mut self) -> u64 {
+        self.next_generation = self.next_generation.wrapping_add(1).max(1);
+        self.next_generation
     }
 
     /// True when the forwarding leg is a TCP server (serial-forward passthrough).

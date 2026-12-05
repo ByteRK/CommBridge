@@ -117,15 +117,18 @@ async fn run_client(
 ) {
     let mut backoff = Backoff::new(&config.reconnect);
 
-    loop {
+    // Only a terminal stop reports `Closed`; while reconnect is enabled every
+    // drop/failed attempt reports `Reconnecting` so the UI keeps the channel
+    // open instead of unlocking its configuration.
+    let stop_reason = loop {
         if cancel.is_cancelled() {
-            break;
+            break "WebSocket 客户端停止".to_string();
         }
         let request = match build_request(&config) {
             Ok(request) => request,
             Err(error) => {
                 events.send(TransportEvent::Error { error }).await;
-                break;
+                break "WebSocket 配置错误".to_string();
             }
         };
         let connect = tokio::time::timeout(
@@ -134,7 +137,7 @@ async fn run_client(
         )
         .await;
 
-        match connect {
+        let reason = match connect {
             Ok(Ok((stream, _response))) => {
                 events.send(TransportEvent::Opened).await;
                 let connected_at = std::time::Instant::now();
@@ -142,45 +145,27 @@ async fn run_client(
                 if session_was_stable(connected_at.elapsed()) {
                     backoff.reset();
                 }
-                events
-                    .send(TransportEvent::Closed {
-                        reason: "WebSocket 连接断开".to_string(),
-                    })
-                    .await;
+                if cancel.is_cancelled() {
+                    break "WebSocket 客户端停止".to_string();
+                }
+                "WebSocket 连接断开".to_string()
             }
-            Ok(Err(error)) => {
-                events
-                    .send(TransportEvent::Error {
-                        error: TransportError::new(
-                            ErrorCode::WebSocketHandshakeFailed,
-                            format!("WebSocket 握手失败 {}: {error}", config.url),
-                        ),
-                    })
-                    .await;
-            }
-            Err(_) => {
-                events
-                    .send(TransportEvent::Error {
-                        error: TransportError::new(
-                            ErrorCode::WebSocketHandshakeFailed,
-                            format!("WebSocket 连接 {} 超时", config.url),
-                        ),
-                    })
-                    .await;
-            }
-        }
+            Ok(Err(error)) => format!("WebSocket 握手失败 {}: {error}", config.url),
+            Err(_) => format!("WebSocket 连接 {} 超时", config.url),
+        };
 
         if !config.reconnect.enabled || cancel.is_cancelled() {
-            break;
+            break reason;
         }
+        events.send(TransportEvent::Reconnecting { reason }).await;
         if !sleep_or_cancel(backoff.take_delay_ms(), &cancel).await {
-            break;
+            break "WebSocket 客户端停止".to_string();
         }
-    }
+    };
 
     events
         .send(TransportEvent::Closed {
-            reason: "WebSocket 客户端停止".to_string(),
+            reason: stop_reason,
         })
         .await;
 }
@@ -398,6 +383,92 @@ mod tests {
             .await
             .expect("server close timeout")
             .expect("server close");
+    }
+
+    #[tokio::test]
+    async fn ws_client_reports_reconnecting_until_stopped() {
+        let port = TEST_PORT + 2;
+        // Keep server and client events apart so the server's own Closed event
+        // cannot be mistaken for a terminal client event.
+        let (server_tx, _server_rx) = mpsc::channel(128);
+        let (client_tx, mut client_rx) = mpsc::channel(128);
+        let mut server = WsServerTransport::new();
+        server
+            .open(
+                TransportConfig::WsServer(WsServerConfig {
+                    bind_address: "127.0.0.1".to_string(),
+                    listen_port: port,
+                    subprotocol: None,
+                }),
+                EventSink::new(ChannelRole::Primary, server_tx),
+            )
+            .await
+            .expect("server open");
+
+        let mut client = WsClientTransport::new();
+        client
+            .open(
+                TransportConfig::WsClient(WsClientConfig {
+                    url: format!("ws://127.0.0.1:{port}/debug"),
+                    subprotocol: None,
+                    ping_interval_ms: 0,
+                    pong_timeout_ms: 0,
+                    reconnect: ReconnectConfig {
+                        enabled: true,
+                        initial_delay_ms: 100,
+                        max_delay_ms: 200,
+                    },
+                }),
+                EventSink::new(ChannelRole::Primary, client_tx),
+            )
+            .await
+            .expect("client open");
+        assert!(
+            wait_for(&mut client_rx, |event| matches!(
+                event,
+                TransportEvent::Opened
+            ))
+            .await,
+            "websocket client should connect to the server"
+        );
+
+        server.close().await.expect("server close");
+        assert!(
+            wait_for(&mut client_rx, |event| matches!(
+                event,
+                TransportEvent::Reconnecting { .. }
+            ))
+            .await,
+            "a reconnect-enabled websocket client should report reconnecting after a drop"
+        );
+
+        // While the retry loop is alive, the channel must not look terminal.
+        let deadline = tokio::time::Instant::now() + Duration::from_millis(350);
+        while tokio::time::Instant::now() < deadline {
+            match timeout(Duration::from_millis(100), client_rx.recv()).await {
+                Ok(Some(tagged)) => {
+                    assert!(
+                        !matches!(tagged.event, TransportEvent::Closed { .. }),
+                        "reconnecting client must not report Closed before it is stopped"
+                    );
+                }
+                Ok(None) => break,
+                Err(_) => {}
+            }
+        }
+
+        timeout(Duration::from_secs(3), client.close())
+            .await
+            .expect("client close timeout")
+            .expect("client close");
+        assert!(
+            wait_for(&mut client_rx, |event| matches!(
+                event,
+                TransportEvent::Closed { .. }
+            ))
+            .await,
+            "stopping the websocket client should close the channel"
+        );
     }
 
     #[tokio::test]

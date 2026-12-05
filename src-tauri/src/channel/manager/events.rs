@@ -18,15 +18,49 @@ use crate::transport::{SendTarget, TransportEvent};
 use crate::types::{now_ms, ChannelRole, ChannelState, ConnectionId, Direction, DisplayFormat};
 
 impl ChannelManager {
-    pub(super) async fn handle_event(&mut self, role: ChannelRole, event: TransportEvent) {
+    pub(super) async fn handle_event(
+        &mut self,
+        role: ChannelRole,
+        generation: u64,
+        event: TransportEvent,
+    ) {
+        // A transport that was closed/replaced may still flush events. Only the
+        // session that owns the current generation is allowed to drive state.
+        if !self
+            .session(role)
+            .is_some_and(|session| session.generation == generation)
+        {
+            return;
+        }
         match event {
             TransportEvent::Opened => {
-                if let Some(session) = self.session_mut(role) {
-                    session.state = ChannelState::Open;
-                }
+                let Some(session) = self.session_mut(role) else {
+                    return;
+                };
+                session.state = ChannelState::Open;
                 self.emit_state(role, ChannelState::Open, None);
             }
+            TransportEvent::Reconnecting { reason } => {
+                // The retry loop is still running; keep the session so the UI
+                // can show “reconnecting” and lock its configuration instead of
+                // treating the channel as closed.
+                if self.session(role).is_none() {
+                    return;
+                }
+                self.flush_pending_rx();
+                if let Some(session) = self.session_mut(role) {
+                    session.state = ChannelState::Reconnecting;
+                    session.connections.clear();
+                }
+                self.emit_state(role, ChannelState::Reconnecting, Some(reason));
+                self.emit_connections(role);
+            }
             TransportEvent::Closed { reason } => {
+                // A late event from a task that was already cancelled must not
+                // resurrect a stale error after the user closed the channel.
+                if self.session(role).is_none() {
+                    return;
+                }
                 // Deliver anything still inside the coalescing window first so
                 // a short final burst is not lost when the transport goes away.
                 self.flush_pending_rx();
@@ -83,6 +117,9 @@ impl ChannelManager {
                 self.emit_notice("info", "connectionClosed", reason, Some(role));
             }
             TransportEvent::Error { error } => {
+                if self.session(role).is_none() {
+                    return;
+                }
                 self.emit_notice(
                     "error",
                     &format!("{:?}", error.code),

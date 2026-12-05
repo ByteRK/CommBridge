@@ -98,9 +98,12 @@ async fn run_client(
     let mut backoff = Backoff::new(&config.reconnect);
     let address = format!("{}:{}", config.remote_host, config.remote_port);
 
-    loop {
+    // Only a terminal stop reports `Closed`; while reconnect is enabled every
+    // drop/failed attempt reports `Reconnecting` so the UI keeps the channel
+    // open instead of unlocking its configuration.
+    let stop_reason = loop {
         if cancel.is_cancelled() {
-            break;
+            break "TCP 客户端停止".to_string();
         }
         let connect = tokio::time::timeout(
             Duration::from_millis(TCP_CONNECT_TIMEOUT_MS),
@@ -108,7 +111,7 @@ async fn run_client(
         )
         .await;
 
-        match connect {
+        let reason = match connect {
             Ok(Ok(stream)) => {
                 events.send(TransportEvent::Opened).await;
                 let connected_at = std::time::Instant::now();
@@ -116,45 +119,27 @@ async fn run_client(
                 if session_was_stable(connected_at.elapsed()) {
                     backoff.reset();
                 }
-                events
-                    .send(TransportEvent::Closed {
-                        reason: "TCP 连接断开".to_string(),
-                    })
-                    .await;
+                if cancel.is_cancelled() {
+                    break "TCP 客户端停止".to_string();
+                }
+                "TCP 连接断开".to_string()
             }
-            Ok(Err(error)) => {
-                events
-                    .send(TransportEvent::Error {
-                        error: TransportError::new(
-                            ErrorCode::TcpConnectFailed,
-                            format!("连接 {address} 失败: {error}"),
-                        ),
-                    })
-                    .await;
-            }
-            Err(_) => {
-                events
-                    .send(TransportEvent::Error {
-                        error: TransportError::new(
-                            ErrorCode::TcpConnectFailed,
-                            format!("连接 {address} 超时"),
-                        ),
-                    })
-                    .await;
-            }
-        }
+            Ok(Err(error)) => format!("连接 {address} 失败: {error}"),
+            Err(_) => format!("连接 {address} 超时"),
+        };
 
         if !config.reconnect.enabled || cancel.is_cancelled() {
-            break;
+            break reason;
         }
+        events.send(TransportEvent::Reconnecting { reason }).await;
         if !sleep_or_cancel(backoff.take_delay_ms(), &cancel).await {
-            break;
+            break "TCP 客户端停止".to_string();
         }
-    }
+    };
 
     events
         .send(TransportEvent::Closed {
-            reason: "TCP 客户端停止".to_string(),
+            reason: stop_reason,
         })
         .await;
 }

@@ -85,6 +85,7 @@ function handleAutoAllowRxChange(enabled: boolean): void {
 
     <p v-if="visibleError" class="error">{{ error }}</p>
     <p v-else-if="state === 'opening'" class="hint">启动中…</p>
+    <p v-else-if="state === 'reconnecting'" class="hint">转发连接已断开，正在重连…</p>
     <p v-else-if="!active" class="hint">打开通道后生效</p>
 
     <ConnectionList
@@ -144,7 +145,8 @@ function handleAutoAllowRxChange(enabled: boolean): void {
   color: var(--color-success);
 }
 
-.fwd-state[data-state="opening"] {
+.fwd-state[data-state="opening"],
+.fwd-state[data-state="reconnecting"] {
   color: var(--color-warning);
 }
 

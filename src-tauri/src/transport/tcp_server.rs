@@ -360,6 +360,90 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn client_reports_reconnecting_until_stopped() {
+        let port = TEST_PORT + 2;
+        // Keep server and client events apart so the server's own Closed event
+        // cannot be mistaken for a terminal client event.
+        let (server_tx, _server_rx) = mpsc::channel(128);
+        let (client_tx, mut client_rx) = mpsc::channel(128);
+        let mut server = TcpServerTransport::new();
+        server
+            .open(
+                TransportConfig::TcpServer(TcpServerConfig {
+                    bind_address: "127.0.0.1".to_string(),
+                    listen_port: port,
+                    max_connections: None,
+                }),
+                EventSink::new(ChannelRole::Primary, server_tx),
+            )
+            .await
+            .expect("server open");
+
+        let mut client = TcpClientTransport::new();
+        client
+            .open(
+                TransportConfig::TcpClient(TcpClientConfig {
+                    remote_host: "127.0.0.1".to_string(),
+                    remote_port: port,
+                    reconnect: ReconnectConfig {
+                        enabled: true,
+                        initial_delay_ms: 100,
+                        max_delay_ms: 200,
+                    },
+                }),
+                EventSink::new(ChannelRole::Primary, client_tx),
+            )
+            .await
+            .expect("client open");
+        assert!(
+            wait_for(&mut client_rx, |event| matches!(
+                event,
+                TransportEvent::Opened
+            ))
+            .await,
+            "client should connect to the server"
+        );
+
+        server.close().await.expect("server close");
+        assert!(
+            wait_for(&mut client_rx, |event| matches!(
+                event,
+                TransportEvent::Reconnecting { .. }
+            ))
+            .await,
+            "a reconnect-enabled client should report reconnecting after a drop"
+        );
+
+        // While the retry loop is alive, the channel must not look terminal.
+        let deadline = tokio::time::Instant::now() + Duration::from_millis(350);
+        while tokio::time::Instant::now() < deadline {
+            match timeout(Duration::from_millis(100), client_rx.recv()).await {
+                Ok(Some(tagged)) => {
+                    assert!(
+                        !matches!(tagged.event, TransportEvent::Closed { .. }),
+                        "reconnecting client must not report Closed before it is stopped"
+                    );
+                }
+                Ok(None) => break,
+                Err(_) => {}
+            }
+        }
+
+        timeout(Duration::from_secs(2), client.close())
+            .await
+            .expect("client close timeout")
+            .expect("client close");
+        assert!(
+            wait_for(&mut client_rx, |event| matches!(
+                event,
+                TransportEvent::Closed { .. }
+            ))
+            .await,
+            "stopping the client should close the channel"
+        );
+    }
+
+    #[tokio::test]
     async fn allows_multiple_clients_broadcast_and_targeted_send() {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
 

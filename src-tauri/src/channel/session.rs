@@ -36,6 +36,9 @@ pub struct ChannelSnapshot {
 pub struct Session {
     pub role: ChannelRole,
     pub kind: TransportKind,
+    /// Incremented by the manager for every new session; late events from an
+    /// older transport carry a different value and are discarded.
+    pub generation: u64,
     pub transport: Box<dyn Transport>,
     pub ring: ChunkRing,
     pub stats: StatsWindow,
@@ -57,6 +60,7 @@ impl Session {
         Self {
             role,
             kind,
+            generation: 0,
             transport,
             ring: ChunkRing::new(max_bytes),
             stats: StatsWindow::new(now_ms()),

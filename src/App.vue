@@ -252,6 +252,7 @@ const stats = ref<ChannelStats>(createEmptyStats());
 
 const isOpen = computed(() => channelState.value === 'open');
 const isOpening = computed(() => channelState.value === 'opening');
+const isReconnecting = computed(() => channelState.value === 'reconnecting');
 const supportsConnections = computed(() => supportsConnectionList(transportKind.value));
 const transportLabel = computed(() => TRANSPORT_LABELS[transportKind.value]);
 
@@ -654,7 +655,11 @@ async function handleOpen(): Promise<void> {
   try {
     const snapshot = await openChannel(buildConfig(), forward);
     activeForward.value = forward;
-    channelState.value = snapshot.state;
+    // 事件可能已经先一步把状态推进到 open/closed/reconnecting；只在仍停留
+    // 在 opening 时采纳快照，避免把更新鲜的事件状态覆盖回旧值。
+    if (channelState.value === 'opening') {
+      channelState.value = snapshot.state;
+    }
     stats.value = snapshot.stats;
     if (snapshot.format !== format.value || snapshot.showHexOffset !== showHexOffset.value) {
       await setDisplayFormat('primary', format.value, showHexOffset.value);
@@ -693,6 +698,7 @@ async function handleClose(): Promise<void> {
   try {
     await closeChannel('primary');
     channelState.value = 'closed';
+    channelError.value = '';
     activeForward.value = null;
     resetConnectionState();
     resetForwardRuntime();
@@ -743,6 +749,11 @@ async function handleOffsetChange(event: Event): Promise<void> {
 
 function handleKindChange(kind: TransportKind): void {
   if (kind === transportKind.value) {
+    return;
+  }
+  // 重连中的客户端通道仍由后台会话持有；先停止重连再切换，避免旧会话
+  // 继续重试并把失败信息串到新模式的界面上。
+  if (isOpen.value || isOpening.value || isReconnecting.value) {
     return;
   }
   transportKind.value = kind;
@@ -1492,7 +1503,7 @@ async function registerEvents(): Promise<void> {
         } else if (payload.state === 'open') {
           forwardError.value = '';
         }
-        if (payload.state === 'closed') {
+        if (payload.state === 'closed' || payload.state === 'reconnecting') {
           forwardConnections.value = [];
           forwardDisconnectingIds.value = [];
         }
@@ -1501,10 +1512,10 @@ async function registerEvents(): Promise<void> {
       channelState.value = payload.state;
       if (payload.error) {
         channelError.value = payload.error;
-      } else if (payload.state === 'open') {
+      } else if (payload.state === 'open' || payload.state === 'closed') {
         channelError.value = '';
       }
-      if (payload.state === 'closed') {
+      if (payload.state === 'closed' || payload.state === 'reconnecting') {
         resetConnectionState();
         // 后端关闭 primary 时会一并关闭 forward；事件顺序不保证，这里先收尾。
         activeForward.value = null;
@@ -1641,12 +1652,16 @@ onUnmounted(() => {
       <span v-if="!leftPanelVisible" class="transport-badge">{{ transportLabel }}</span>
       <button
         class="has-icon"
-        :class="isOpen ? 'close-highlight' : 'primary'"
+        :class="isOpen || isReconnecting ? 'close-highlight' : 'primary'"
         :disabled="isOpening"
-        @click="isOpen ? handleClose() : handleOpen()"
+        @click="isOpen || isReconnecting ? handleClose() : handleOpen()"
       >
-        <span class="icon" :class="isOpen ? 'icon-power-off' : 'icon-plug'" aria-hidden="true" />
-        {{ isOpening ? '打开中…' : isOpen ? '关闭' : '打开' }}
+        <span
+          class="icon"
+          :class="isOpen || isReconnecting ? 'icon-power-off' : 'icon-plug'"
+          aria-hidden="true"
+        />
+        {{ isOpening ? '打开中…' : isReconnecting ? '停止重连' : isOpen ? '关闭' : '打开' }}
       </button>
       <span class="divider" />
       <label class="toolbar-item">
@@ -1732,12 +1747,15 @@ onUnmounted(() => {
           :draft="draft"
           :serial-ports="serialPorts"
           :local-addresses="localAddresses"
-          :disabled="isOpen || isOpening"
+          :disabled="isOpen || isOpening || isReconnecting"
           @kind-change="handleKindChange"
           @refresh-ports="refreshPorts"
         />
 
-        <div v-if="channelError || noticeMessage" class="panel-notes">
+        <div v-if="channelError || noticeMessage || isReconnecting" class="panel-notes">
+          <p v-if="isReconnecting" class="hint">
+            正在自动重连，点顶部「停止重连」后可切换传输类型。
+          </p>
           <p v-if="channelError" class="error">{{ channelError }}</p>
           <p v-if="noticeMessage" class="notice">{{ noticeMessage }}</p>
         </div>
@@ -2065,7 +2083,8 @@ button.close-highlight:hover:not(:disabled) {
   color: var(--color-success);
 }
 
-.state-pill[data-state="opening"] {
+.state-pill[data-state="opening"],
+.state-pill[data-state="reconnecting"] {
   border-color: var(--color-warning);
   color: var(--color-warning);
 }

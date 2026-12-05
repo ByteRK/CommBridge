@@ -43,6 +43,8 @@ export function channelStateLabel(state: ChannelState): string {
       return '已连接';
     case 'opening':
       return '连接中';
+    case 'reconnecting':
+      return '重连中';
     case 'error':
       return '错误';
     default:
@@ -55,6 +57,8 @@ export function channelStateIcon(state: ChannelState): string {
     case 'open':
       return '●';
     case 'opening':
+      return '◌';
+    case 'reconnecting':
       return '◌';
     case 'error':
       return '▲';

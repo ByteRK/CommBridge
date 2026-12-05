@@ -1,7 +1,7 @@
 export type ChannelRole = 'primary' | 'forward';
 export type DisplayFormat = 'ascii' | 'utf8' | 'hex';
 export type LineEnding = 'none' | 'cr' | 'lf' | 'crlf';
-export type ChannelState = 'closed' | 'opening' | 'open' | 'error';
+export type ChannelState = 'closed' | 'opening' | 'reconnecting' | 'open' | 'error';
 export type ConnectionState = 'connected' | 'disconnected';
 
 export interface ReconnectConfig {

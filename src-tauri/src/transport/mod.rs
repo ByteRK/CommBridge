@@ -61,6 +61,11 @@ impl Default for SendTarget {
 #[derive(Debug)]
 pub enum TransportEvent {
     Opened,
+    /// The peer went away but the transport will keep retrying. Unlike
+    /// `Closed`, the session is still alive and must not be torn down.
+    Reconnecting {
+        reason: String,
+    },
     Closed {
         reason: String,
     },
@@ -85,18 +90,41 @@ pub enum TransportEvent {
 #[derive(Debug)]
 pub struct TaggedEvent {
     pub role: ChannelRole,
+    /// Session generation; lets the manager drop events from a transport that
+    /// has already been replaced by a newer session on the same role.
+    pub generation: u64,
     pub event: TransportEvent,
 }
 
 #[derive(Clone)]
 pub struct EventSink {
     role: ChannelRole,
+    generation: u64,
     tx: mpsc::Sender<TaggedEvent>,
 }
 
 impl EventSink {
+    /// Test/default constructor; manager-owned sessions use
+    /// [`EventSink::with_generation`] so stale transports can be identified.
+    #[cfg(test)]
     pub fn new(role: ChannelRole, tx: mpsc::Sender<TaggedEvent>) -> Self {
-        Self { role, tx }
+        Self {
+            role,
+            generation: 0,
+            tx,
+        }
+    }
+
+    pub fn with_generation(
+        role: ChannelRole,
+        tx: mpsc::Sender<TaggedEvent>,
+        generation: u64,
+    ) -> Self {
+        Self {
+            role,
+            generation,
+            tx,
+        }
     }
 
     pub async fn send(&self, event: TransportEvent) {
@@ -104,6 +132,7 @@ impl EventSink {
             .tx
             .send(TaggedEvent {
                 role: self.role,
+                generation: self.generation,
                 event,
             })
             .await;
@@ -112,6 +141,7 @@ impl EventSink {
     pub fn blocking_send(&self, event: TransportEvent) {
         let _ = self.tx.blocking_send(TaggedEvent {
             role: self.role,
+            generation: self.generation,
             event,
         });
     }

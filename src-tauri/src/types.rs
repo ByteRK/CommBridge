@@ -90,6 +90,9 @@ impl LineEnding {
 pub enum ChannelState {
     Closed,
     Opening,
+    /// A client transport lost its peer but is still retrying; the channel is
+    /// not terminal yet, so the UI must keep its configuration locked.
+    Reconnecting,
     Open,
     Error,
 }

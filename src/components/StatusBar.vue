@@ -148,7 +148,8 @@ b {
   color: var(--color-success);
 }
 
-.fwd-status[data-state="opening"] {
+.fwd-status[data-state="opening"],
+.fwd-status[data-state="reconnecting"] {
   color: var(--color-warning);
 }
 

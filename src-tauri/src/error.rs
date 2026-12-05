@@ -10,7 +10,6 @@ pub enum ErrorCode {
     SerialPortNotFound,
     SerialPortBusy,
     TcpPortInUse,
-    TcpConnectFailed,
     UdpBindFailed,
     WebSocketHandshakeFailed,
     ConnectionNotFound,

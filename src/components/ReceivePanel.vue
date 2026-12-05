@@ -465,6 +465,7 @@ function blockClass(block: DisplayBlock): Record<string, boolean> {
       <div v-if="blocks.length === 0" class="empty">
         <template v-if="state === 'open'">等待数据…</template>
         <template v-else-if="state === 'opening'">正在连接…</template>
+        <template v-else-if="state === 'reconnecting'">连接已断开，正在重连…</template>
         <template v-else>通道未打开</template>
       </div>
       <div v-else class="virtual-body" :style="{ height: `${layout.totalHeight}px` }">
