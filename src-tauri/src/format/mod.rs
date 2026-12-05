@@ -39,14 +39,23 @@ pub fn encode_send(
 
 fn format_hex(bytes: &[u8], start_offset: u64, show_offset: bool) -> String {
     let mut output = String::with_capacity(bytes.len().saturating_mul(3));
+    if !show_offset {
+        // 不开偏移时不插入换行：整段连续输出，由界面按面板宽度折行。
+        // 界面和日志取的是同一份文本，日志里因此也是连续的一行。
+        for (index, byte) in bytes.iter().enumerate() {
+            if index > 0 {
+                output.push(' ');
+            }
+            let _ = write!(output, "{byte:02X}");
+        }
+        return output;
+    }
     for (line_index, chunk) in bytes.chunks(HEX_BYTES_PER_LINE).enumerate() {
         if line_index > 0 {
             output.push('\n');
         }
-        if show_offset {
-            let offset = start_offset + (line_index * HEX_BYTES_PER_LINE) as u64;
-            let _ = write!(output, "{offset:0width$X}  ", width = HEX_OFFSET_WIDTH);
-        }
+        let offset = start_offset + (line_index * HEX_BYTES_PER_LINE) as u64;
+        let _ = write!(output, "{offset:0width$X}  ", width = HEX_OFFSET_WIDTH);
         for (index, byte) in chunk.iter().enumerate() {
             if index > 0 {
                 output.push(' ');
@@ -155,13 +164,11 @@ mod tests {
     }
 
     #[test]
-    fn long_hex_wraps_at_16_bytes_without_trailing_newline() {
+    fn long_hex_without_offset_stays_on_one_line() {
         let text = format_bytes(DisplayFormat::Hex, &[0; 18], 0, false);
-        let lines: Vec<&str> = text.split('\n').collect();
-        assert_eq!(lines.len(), 2);
-        assert_eq!(lines[0].split(' ').count(), 16);
-        assert_eq!(lines[1].split(' ').count(), 2);
-        assert!(!text.ends_with('\n'));
+        assert_eq!(text.split('\n').count(), 1);
+        assert_eq!(text.split(' ').count(), 18);
+        assert!(!text.ends_with(' '));
     }
 
     #[test]

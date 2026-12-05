@@ -414,10 +414,7 @@ function handleFrame(buffer: ArrayBuffer): void {
     const frame = decodeDataFrame(buffer);
     switch (frame.kind) {
       case FRAME_KIND_ENTRY: {
-        // 关掉 HEX 偏移时不强制 16 字节换行：后端给的仍是 16 字节一行的文本，
-        // 这里把行内换行换成空格，交给渲染层按面板宽度自然折行。
-        // 日志走的是后端原文，因此日志里仍然是整齐的 16 字节一行。
-        const unwrapHex = format.value === 'hex' && !showHexOffset.value;
+        // 关掉 HEX 偏移时后端已不再插入换行，界面与日志拿到的是同一份连续文本。
         displayBuffer.append(
           {
             seq: frame.seq,
@@ -428,7 +425,8 @@ function handleFrame(buffer: ArrayBuffer): void {
             receivedAtMs: frame.receivedAtMs,
             lastReceivedAtMs: frame.receivedAtMs,
             format: format.value,
-            text: unwrapHex ? frame.text.replace(/\n/g, ' ') : frame.text,
+            text: frame.text,
+            hexWrapped: showHexOffset.value,
           },
           {
             format: format.value,

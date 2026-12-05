@@ -15,6 +15,8 @@ export interface DisplayBlock {
   lastReceivedAtMs: number;
   /** 生成该块时使用的显示格式；格式切换后不跨格式合并。 */
   format: DisplayFormat;
+  /** 生成该块时 HEX 是否按 16 字节一行（即是否开启偏移）；换行方式不同的块不合并。 */
+  hexWrapped: boolean;
   text: string;
 }
 
@@ -69,6 +71,7 @@ export class DisplayBuffer {
         last.connectionId === block.connectionId &&
         last.flags === block.flags &&
         last.format === block.format &&
+        last.hexWrapped === block.hexWrapped &&
         block.receivedAtMs >= last.lastReceivedAtMs &&
         block.receivedAtMs - last.lastReceivedAtMs <= MERGE_GAP_MS &&
         last.text.length + block.text.length <= MAX_MERGED_CHARS
