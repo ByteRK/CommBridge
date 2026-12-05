@@ -38,7 +38,9 @@ function joinText(left: string, right: string, format: DisplayFormat | undefined
   if (left === '') {
     return right;
   }
-  return format === 'hex' ? `${left} ${right}` : left + right;
+  // HEX 文本本身是按 16 字节一行排好的。合并时用换行接上，而不是用空格把
+  // 两段拼到同一行——否则会在分块边界上出现一行 32 字节。
+  return format === 'hex' ? `${left}\n${right}` : left + right;
 }
 
 export class DisplayBuffer {
