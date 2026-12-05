@@ -171,7 +171,14 @@ const hasOverflow = ref(false);
 const sendContent = ref('');
 const sendError = ref('');
 const sendInfo = ref('');
+/**
+ * 手动发送进行中：只用来驱动发送按钮的“发送中…”外观与置灰。
+ * 定时发送是后台行为，不能复用这个标记，否则按钮会按定时周期反复
+ * 置灰/复原并切换文案，看起来一直在闪。
+ */
 const isSending = ref(false);
+/** 手动/定时发送共用的互斥标记，防止两次写入重叠；不参与渲染。 */
+let sendInFlight = false;
 const sendTarget = ref<SendTarget>('active');
 const autoSendEnabled = ref(false);
 const autoSendIntervalMs = ref(1000);
@@ -1296,13 +1303,13 @@ function syncAutoSendTimer(): void {
 }
 
 async function autoSendTick(): Promise<void> {
-  if (!autoSendEnabled.value || !isOpen.value || isSending.value) {
+  if (!autoSendEnabled.value || !isOpen.value || sendInFlight) {
     return;
   }
   if (sendContent.value.length === 0) {
     return;
   }
-  await handleSend();
+  await sendCurrent(true);
 }
 
 function handleAutoSendToggle(enabled: boolean): void {
@@ -1321,11 +1328,19 @@ function handleAutoSendIntervalChange(intervalMs: number): void {
   }
 }
 
-async function handleSend(): Promise<void> {
-  if (isSending.value) {
+/**
+ * 发送一次当前内容。
+ *
+ * `fromTimer` 为 true 时不驱动按钮的“发送中…”外观：定时器每隔一个周期
+ * 调用一次，若共用 isSending，按钮会反复置灰/复原并切换文案，看起来在闪。
+ */
+async function sendCurrent(fromTimer: boolean): Promise<void> {
+  if (sendInFlight) {
     return;
   }
-  sendInfo.value = '';
+  if (!fromTimer) {
+    sendInfo.value = '';
+  }
   sendError.value = validateSend();
   if (sendError.value) {
     return;
@@ -1342,7 +1357,10 @@ async function handleSend(): Promise<void> {
   const sentFormat = format.value;
   const target = sendTarget.value;
   const targetText = sendTargetLabel(target, connections.value);
-  isSending.value = true;
+  sendInFlight = true;
+  if (!fromTimer) {
+    isSending.value = true;
+  }
   try {
     const result = await sendData({
       role: 'primary',
@@ -1355,8 +1373,15 @@ async function handleSend(): Promise<void> {
   } catch (error) {
     sendError.value = describeError(error);
   } finally {
-    isSending.value = false;
+    sendInFlight = false;
+    if (!fromTimer) {
+      isSending.value = false;
+    }
   }
+}
+
+function handleSend(): Promise<void> {
+  return sendCurrent(false);
 }
 
 async function handleDisconnect(connectionId: number): Promise<void> {
