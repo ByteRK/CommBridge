@@ -1,6 +1,6 @@
 [package]
 name = "commbridge"
-version = "1.3.2"
+version = "1.3.3"
 description = "CommBridge - multi-transport communication debugger"
 authors = ["CommBridge"]
 edition = "2021"
