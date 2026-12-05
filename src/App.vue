@@ -172,11 +172,14 @@ const sendContent = ref('');
 const sendError = ref('');
 const sendInfo = ref('');
 /**
- * 手动发送进行中：只用来驱动发送按钮的“发送中…”外观与置灰。
- * 定时发送是后台行为，不能复用这个标记，否则按钮会按定时周期反复
- * 置灰/复原并切换文案，看起来一直在闪。
+ * 手动发送进度：只用来驱动发送按钮的“发送中…”外观与置灰。
+ * 快速发送不会置真（延迟 SENDING_INDICATOR_DELAY_MS 后才显示），
+ * 避免按钮闪一下；定时发送也不复用这个标记，否则每个周期都会闪。
  */
 const isSending = ref(false);
+/** 发送通常几毫秒就结束，立刻显示“发送中…”反而会让按钮闪一下。 */
+const SENDING_INDICATOR_DELAY_MS = 200;
+let sendingIndicatorTimer: number | null = null;
 /** 手动/定时发送共用的互斥标记，防止两次写入重叠；不参与渲染。 */
 let sendInFlight = false;
 const sendTarget = ref<SendTarget>('active');
@@ -1329,6 +1332,26 @@ function handleAutoSendIntervalChange(intervalMs: number): void {
 }
 
 /**
+ * 发送通常在几毫秒内完成；立刻切到“发送中…”会让按钮置灰、文案变化，
+ * 随后马上复原，看起来就像闪了一下。延迟到发送确实变慢时才显示。
+ */
+function scheduleSendingIndicator(): void {
+  clearSendingIndicator();
+  sendingIndicatorTimer = window.setTimeout(() => {
+    sendingIndicatorTimer = null;
+    isSending.value = true;
+  }, SENDING_INDICATOR_DELAY_MS);
+}
+
+function clearSendingIndicator(): void {
+  if (sendingIndicatorTimer !== null) {
+    window.clearTimeout(sendingIndicatorTimer);
+    sendingIndicatorTimer = null;
+  }
+  isSending.value = false;
+}
+
+/**
  * 发送一次当前内容。
  *
  * `fromTimer` 为 true 时不驱动按钮的“发送中…”外观：定时器每隔一个周期
@@ -1359,7 +1382,7 @@ async function sendCurrent(fromTimer: boolean): Promise<void> {
   const targetText = sendTargetLabel(target, connections.value);
   sendInFlight = true;
   if (!fromTimer) {
-    isSending.value = true;
+    scheduleSendingIndicator();
   }
   try {
     const result = await sendData({
@@ -1375,7 +1398,7 @@ async function sendCurrent(fromTimer: boolean): Promise<void> {
   } finally {
     sendInFlight = false;
     if (!fromTimer) {
-      isSending.value = false;
+      clearSendingIndicator();
     }
   }
 }
@@ -1590,6 +1613,7 @@ onUnmounted(() => {
     window.clearTimeout(logFormatTimer);
     logFormatTimer = null;
   }
+  clearSendingIndicator();
   stopAutoSendTimer();
   dataChannel = null;
 });
