@@ -23,6 +23,11 @@ export interface AppendOptions {
   format?: DisplayFormat;
   /** 仅接收方向合并，避免把独立的发送回显拼在一起。 */
   merge?: boolean;
+  /**
+   * HEX 文本是否带行结构（开启偏移时是 16 字节一行）。
+   * 未开启偏移时是一整段连续文本，合并要继续接在同一行里。
+   */
+  hexWrapped?: boolean;
 }
 
 const MAX_DISPLAY_BLOCKS = 4000;
@@ -31,16 +36,24 @@ const MERGE_GAP_MS = 500;
 /** 合并后的文本上限，防止长时间连续流把单块撑得过大。 */
 const MAX_MERGED_CHARS = 128 * 1024;
 
-function joinText(left: string, right: string, format: DisplayFormat | undefined): string {
+function joinText(
+  left: string,
+  right: string,
+  format: DisplayFormat | undefined,
+  hexWrapped: boolean,
+): string {
   if (right === '') {
     return left;
   }
   if (left === '') {
     return right;
   }
-  // HEX 文本本身是按 16 字节一行排好的。合并时用换行接上，而不是用空格把
-  // 两段拼到同一行——否则会在分块边界上出现一行 32 字节。
-  return format === 'hex' ? `${left}\n${right}` : left + right;
+  if (format !== 'hex') {
+    return left + right;
+  }
+  // 开了偏移的 HEX 文本是按 16 字节一行排好的：合并时换行接上，避免出现 32 字节一行。
+  // 没开偏移时文本本身就是一整段，合并用空格续写，由渲染层按面板宽度折行。
+  return hexWrapped ? `${left}\n${right}` : `${left} ${right}`;
 }
 
 export class DisplayBuffer {
@@ -60,7 +73,7 @@ export class DisplayBuffer {
         block.receivedAtMs - last.lastReceivedAtMs <= MERGE_GAP_MS &&
         last.text.length + block.text.length <= MAX_MERGED_CHARS
       ) {
-        last.text = joinText(last.text, block.text, options.format);
+        last.text = joinText(last.text, block.text, options.format, options.hexWrapped ?? true);
         last.lastReceivedAtMs = block.receivedAtMs;
         return;
       }
