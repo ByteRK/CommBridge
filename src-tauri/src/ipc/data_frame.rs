@@ -13,7 +13,7 @@ const MAGIC: [u8; 4] = *b"CBRI";
 /// Set when this chunk was actually handed to the opposite leg. The UI uses it
 /// to annotate forwarding-server traffic: the RX switch is per client, so data
 /// from a client that is not the RX owner is displayed but never written to the
-/// serial port.
+/// primary channel.
 pub const FRAME_FLAG_RX_FORWARDED: u16 = 1 << 0;
 /// Set when the chunk came from a forwarding-server client, where RX is
 /// exclusive and toggled per connection. Directed forwarding has no such

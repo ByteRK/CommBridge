@@ -20,7 +20,7 @@ const props = withDefaults(
     showBroadcast?: boolean;
     /** 是否显示“发送到此处”目标选择按钮（转发连接列表不需要）。 */
     showTargetActions?: boolean;
-    /** 串口转发服务端：显示每设备 TX/RX 开关与“自动放行 RX”。 */
+    /** 转发服务端：显示每设备 TX/RX 开关与“自动放行 RX”。 */
     directionControls?: boolean;
     /** “自动放行 RX”复选框状态。 */
     autoAllowRx?: boolean;

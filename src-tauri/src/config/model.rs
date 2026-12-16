@@ -26,7 +26,7 @@ fn default_font_size_px() -> u32 {
     13
 }
 
-/// The "自动放行 RX" preference for serial-forwarding servers defaults to on.
+/// The "自动放行 RX" preference for forwarding servers defaults to on.
 fn default_auto_allow_forward_rx() -> bool {
     true
 }
@@ -54,8 +54,8 @@ pub struct UiConfig {
     /// When true the OS titlebar is kept; otherwise the app draws its own.
     #[serde(default = "default_use_system_title_bar")]
     pub use_system_title_bar: bool,
-    /// Serial-forwarding server: automatically give RX to the first connected
-    /// device and hand it over when that device disconnects.
+    /// Forwarding server: automatically give RX to the first connected device
+    /// and hand it over when that device disconnects.
     #[serde(default = "default_auto_allow_forward_rx")]
     pub auto_allow_forward_rx: bool,
 }

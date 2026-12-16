@@ -114,6 +114,7 @@ import {
   draftToTransportConfig,
   FORWARD_MODE_LABELS,
   supportsConnectionList,
+  supportsForwarding,
   TRANSPORT_LABELS,
   validateForwardDraft,
   type ForwardMode,
@@ -157,7 +158,7 @@ const useSystemTitleBar = ref(false);
 const titleBarBusy = ref(false);
 const format = ref<DisplayFormat>('ascii');
 const showHexOffset = ref(false);
-/** 串口转发服务端：自动把 RX 交给第一台/最早在线设备。 */
+/** 转发服务端：自动把 RX 交给第一台/最早在线设备。 */
 const autoAllowForwardRx = ref(true);
 
 const lineEnding = ref<LineEnding>('none');
@@ -301,7 +302,7 @@ const workspaceClass = computed(() => ({
 
 // 转发面板/状态栏展示用：打开时以实际配置为准，关闭时预览草稿配置。
 const forwardConfigPreview = computed<ForwardConfig | null>(() =>
-  transportKind.value === 'serial' ? draftToForwardConfig(draft) : null,
+  supportsForwarding(transportKind.value) ? draftToForwardConfig(draft) : null,
 );
 const forwardMode = computed<ForwardMode>(() => {
   const config = activeForward.value ?? forwardConfigPreview.value;
@@ -312,9 +313,16 @@ const forwardIsServer = computed(() => forwardMode.value === 'server');
 const forwardActive = computed(() => activeForward.value !== null);
 const forwardPanelVisible = computed(
   () =>
-    transportKind.value === 'serial' &&
+    supportsForwarding(transportKind.value) &&
     (activeForward.value !== null || draft.forwardMode !== 'off'),
 );
+/** 转发源名称：用于转发面板标题与接收窗口的“写入源”标注。 */
+const forwardSourceLabel = computed(() => {
+  if (transportKind.value === 'serial') {
+    return '串口';
+  }
+  return transportKind.value === 'tcpClient' ? 'TCP 客户端' : '主通道';
+});
 const forwardTargetSummary = computed(() => {
   const config = activeForward.value ?? forwardConfigPreview.value;
   return config ? describeForwardConfig(config) : '';
@@ -474,9 +482,9 @@ function buildConfig(): TransportConfig {
   return draftToTransportConfig(transportKind.value, draft);
 }
 
-/** 仅串口源可挂转发；其他传输类型 open_channel 时传 null。 */
+/** 仅串口/TCP 客户端源可挂转发；其他传输类型 open_channel 时传 null。 */
 function buildForwardConfig(): ForwardConfig | null {
-  return transportKind.value === 'serial' ? draftToForwardConfig(draft) : null;
+  return supportsForwarding(transportKind.value) ? draftToForwardConfig(draft) : null;
 }
 
 function buildAppConfig(): AppConfig {
@@ -639,8 +647,8 @@ async function handleOpen(): Promise<void> {
   sendError.value = '';
   forwardError.value = '';
   const forward = buildForwardConfig();
-  if (transportKind.value === 'serial') {
-    const forwardIssue = validateForwardDraft(draft);
+  if (supportsForwarding(transportKind.value)) {
+    const forwardIssue = validateForwardDraft(draft, transportKind.value);
     if (forwardIssue) {
       channelError.value = forwardIssue;
       return;
@@ -760,7 +768,7 @@ function handleKindChange(kind: TransportKind): void {
   // 切换通道类型后清空左栏底部的连接提示，避免旧通道的错误/通知串台。
   channelError.value = '';
   noticeMessage.value = '';
-  // 串口转发默认关闭；切换传输类型后不复用上一次的转发模式。
+  // 转发默认关闭；切换传输类型后不复用上一次的转发模式。
   draft.forwardMode = 'off';
   resetConnectionState();
   activeForward.value = null;
@@ -832,7 +840,7 @@ function handleWindowError(message: string): void {
 }
 
 // ---------------------------------------------------------------------------
-// 串口转发服务端：设备 TX/RX 开关与自动放行
+// 转发服务端：设备 TX/RX 开关与自动放行
 // ---------------------------------------------------------------------------
 
 /** 启动时把“自动放行 RX”偏好同步给后端；失败仅行内提示，不阻塞启动。 */
@@ -1785,6 +1793,7 @@ onUnmounted(() => {
           :font-size-px="fontSizePx"
           :connections="connections"
           :forward-connections="forwardConnections"
+          :forward-source-label="forwardSourceLabel"
           @clear="handleClear"
           @dismiss-overflow="hasOverflow = false"
         />
@@ -1854,6 +1863,7 @@ onUnmounted(() => {
         <ForwardPanel
           v-if="forwardPanelVisible"
           :state="forwardState"
+          :source-label="forwardSourceLabel"
           :mode-label="forwardModeLabel"
           :target-summary="forwardTargetSummary"
           :is-server="forwardIsServer"

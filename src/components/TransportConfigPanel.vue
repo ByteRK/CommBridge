@@ -7,6 +7,7 @@ import { SERIAL_BAUD_PRESETS } from '../constants';
 import type { LocalAddress, SerialPortInfo, TransportKind } from '../types/ipc';
 import type { ForwardMode, ForwardTargetKind, TransportDraft } from '../types/transportDraft';
 import {
+  supportsForwarding,
   TRANSPORT_KINDS,
   TRANSPORT_LABELS,
   validateForwardDraft,
@@ -106,17 +107,25 @@ const serialPortOptions = computed<SelectOption<string>[]>(() => {
   }));
 });
 
+/** 仅当源通道是串口时才需要排除源串口作为转发目标。 */
+const sourceSerialName = computed(() =>
+  props.kind === 'serial' ? props.draft.serialPortName.trim().toLowerCase() : '',
+);
+
 /** 定向转发的目标串口下拉：排除源串口；当前值非法时保留并标注。 */
 const forwardSerialOptions = computed<SerialPortInfo[]>(() => {
-  const source = props.draft.serialPortName.trim().toLowerCase();
-  const options = props.serialPorts.filter(
-    (port) => port.portName.trim().toLowerCase() !== source,
-  );
+  const source = sourceSerialName.value;
+  const options = props.serialPorts.filter((port) => {
+    if (source === '') {
+      return true;
+    }
+    return port.portName.trim().toLowerCase() !== source;
+  });
   const current = props.draft.forwardSerialPortName.trim();
   if (current === '' || options.some((port) => port.portName === current)) {
     return options;
   }
-  const sameAsSource = current.toLowerCase() === source;
+  const sameAsSource = source !== '' && current.toLowerCase() === source;
   return [
     {
       portName: current,
@@ -165,21 +174,25 @@ function bindAddressOptions(current: string): SelectOption<string>[] {
 }
 
 /** 与后端 validate_against 一致的行内提示；空串表示可以打开。 */
-const forwardIssue = computed(() => validateForwardDraft(props.draft));
+const forwardIssue = computed(() => validateForwardDraft(props.draft, props.kind));
+
+/** 转发分区标题跟随源通道类型。 */
+const forwardSectionLabel = computed(() => `${TRANSPORT_LABELS[props.kind]}转发`);
 
 function handleForwardTargetKindChange(value: ForwardTargetKind): void {
   props.draft.forwardTargetKind = value;
   if (value !== 'serial') {
     return;
   }
-  const source = props.draft.serialPortName.trim().toLowerCase();
+  const source = sourceSerialName.value;
   const current = props.draft.forwardSerialPortName.trim();
-  const currentValid = current !== '' && current.toLowerCase() !== source;
+  const currentValid =
+    current !== '' && (source === '' || current.toLowerCase() !== source);
   if (currentValid) {
     return;
   }
   const first = props.serialPorts.find(
-    (port) => port.portName.trim().toLowerCase() !== source,
+    (port) => source === '' || port.portName.trim().toLowerCase() !== source,
   );
   if (first) {
     props.draft.forwardSerialPortName = first.portName;
@@ -271,181 +284,6 @@ function handleForwardTargetKindChange(value: ForwardTargetKind): void {
         </label>
       </div>
 
-      <div class="forward-section">
-        <div class="section-head">
-          <span>串口转发</span>
-        </div>
-
-        <label class="field">
-          <span class="label">转发模式</span>
-          <AppSelect
-            v-model="draft.forwardMode"
-            :options="forwardModeOptions"
-            :disabled="disabled"
-            aria-label="转发模式"
-          />
-        </label>
-
-        <template v-if="draft.forwardMode === 'directed'">
-          <label class="field">
-            <span class="label">目标类型</span>
-            <AppSelect
-              :model-value="draft.forwardTargetKind"
-              :options="forwardTargetKindOptions"
-              :disabled="disabled"
-              aria-label="目标类型"
-              @update:model-value="handleForwardTargetKindChange"
-            />
-          </label>
-
-          <template v-if="draft.forwardTargetKind === 'tcpClient'">
-            <label class="field">
-              <span class="label">远端地址</span>
-              <input
-                v-model="draft.forwardTcpRemoteHost"
-                type="text"
-                placeholder="127.0.0.1"
-                :disabled="disabled"
-              />
-            </label>
-            <label class="field">
-              <span class="label">远端端口</span>
-              <input
-                v-model.number="draft.forwardTcpRemotePort"
-                type="number"
-                min="1"
-                max="65535"
-                :disabled="disabled"
-              />
-            </label>
-            <label class="check-row">
-              <input
-                v-model="draft.forwardTcpReconnectEnabled"
-                type="checkbox"
-                :disabled="disabled"
-              />
-              断线重连
-            </label>
-            <div v-if="draft.forwardTcpReconnectEnabled" class="field-grid">
-              <label class="field">
-                <span class="label">初始延迟 (ms)</span>
-                <input
-                  v-model.number="draft.forwardTcpReconnectInitialMs"
-                  type="number"
-                  min="100"
-                  step="100"
-                  :disabled="disabled"
-                />
-              </label>
-              <label class="field">
-                <span class="label">最大延迟 (ms)</span>
-                <input
-                  v-model.number="draft.forwardTcpReconnectMaxMs"
-                  type="number"
-                  min="100"
-                  step="100"
-                  :disabled="disabled"
-                />
-              </label>
-            </div>
-          </template>
-
-          <template v-else>
-            <label class="field">
-              <span class="label">目标串口</span>
-              <span class="inline">
-                <AppSelect
-                  v-model="draft.forwardSerialPortName"
-                  class="inline-select"
-                  :options="forwardSerialPortOptions"
-                  :disabled="disabled"
-                  aria-label="目标串口"
-                />
-                <button class="ghost small has-icon" :disabled="disabled" @click="emit('refresh-ports')">
-                  <span class="icon icon-arrows-rotate" aria-hidden="true" />
-                  刷新
-                </button>
-              </span>
-            </label>
-            <label class="field">
-              <span class="label">波特率</span>
-              <AppCombo
-                v-model="draft.forwardSerialBaudRate"
-                :options="baudOptions"
-                :disabled="disabled"
-                aria-label="转发串口波特率"
-              />
-            </label>
-            <div class="field-grid">
-              <label class="field">
-                <span class="label">数据位</span>
-                <AppSelect
-                  v-model="draft.forwardSerialDataBits"
-                  :options="dataBitOptions"
-                  :disabled="disabled"
-                  aria-label="转发串口数据位"
-                />
-              </label>
-              <label class="field">
-                <span class="label">停止位</span>
-                <AppSelect
-                  v-model="draft.forwardSerialStopBits"
-                  :options="stopBitOptions"
-                  :disabled="disabled"
-                  aria-label="转发串口停止位"
-                />
-              </label>
-            </div>
-            <div class="field-grid">
-              <label class="field">
-                <span class="label">校验</span>
-                <AppSelect
-                  v-model="draft.forwardSerialParity"
-                  :options="parityOptions"
-                  :disabled="disabled"
-                  aria-label="转发串口校验"
-                />
-              </label>
-              <label class="field">
-                <span class="label">流控</span>
-                <AppSelect
-                  v-model="draft.forwardSerialFlowControl"
-                  :options="flowControlOptions"
-                  :disabled="disabled"
-                  aria-label="转发串口流控"
-                />
-              </label>
-            </div>
-          </template>
-        </template>
-
-        <template v-else-if="draft.forwardMode === 'server'">
-          <label class="field">
-            <span class="label">监听地址</span>
-            <AppSelect
-              v-model="draft.forwardServerBindAddress"
-              :options="bindAddressOptions(draft.forwardServerBindAddress)"
-              :disabled="disabled"
-              aria-label="转发服务端监听地址"
-            />
-          </label>
-          <label class="field">
-            <span class="label">监听端口</span>
-            <input
-              v-model.number="draft.forwardServerListenPort"
-              type="number"
-              min="1"
-              max="65535"
-              :disabled="disabled"
-            />
-          </label>
-          <p class="forward-hint">
-            接入设备默认接收串口 TX；RX 在右侧设备列表选择，同一时间最多一台回传。
-          </p>
-        </template>
-
-        <p v-if="forwardIssue" class="forward-error">{{ forwardIssue }}</p>
-      </div>
     </template>
 
     <template v-else-if="kind === 'tcpClient'">
@@ -682,6 +520,182 @@ function handleForwardTargetKindChange(value: ForwardTargetKind): void {
         <input v-model="draft.wsServerSubprotocol" type="text" placeholder="可空" :disabled="disabled" />
       </label>
     </template>
+
+    <div v-if="supportsForwarding(kind)" class="forward-section">
+      <div class="section-head">
+        <span>{{ forwardSectionLabel }}</span>
+      </div>
+
+      <label class="field">
+        <span class="label">转发模式</span>
+        <AppSelect
+          v-model="draft.forwardMode"
+          :options="forwardModeOptions"
+          :disabled="disabled"
+          aria-label="转发模式"
+        />
+      </label>
+
+      <template v-if="draft.forwardMode === 'directed'">
+        <label class="field">
+          <span class="label">目标类型</span>
+          <AppSelect
+            :model-value="draft.forwardTargetKind"
+            :options="forwardTargetKindOptions"
+            :disabled="disabled"
+            aria-label="目标类型"
+            @update:model-value="handleForwardTargetKindChange"
+          />
+        </label>
+
+        <template v-if="draft.forwardTargetKind === 'tcpClient'">
+          <label class="field">
+            <span class="label">远端地址</span>
+            <input
+              v-model="draft.forwardTcpRemoteHost"
+              type="text"
+              placeholder="127.0.0.1"
+              :disabled="disabled"
+            />
+          </label>
+          <label class="field">
+            <span class="label">远端端口</span>
+            <input
+              v-model.number="draft.forwardTcpRemotePort"
+              type="number"
+              min="1"
+              max="65535"
+              :disabled="disabled"
+            />
+          </label>
+          <label class="check-row">
+            <input
+              v-model="draft.forwardTcpReconnectEnabled"
+              type="checkbox"
+              :disabled="disabled"
+            />
+            断线重连
+          </label>
+          <div v-if="draft.forwardTcpReconnectEnabled" class="field-grid">
+            <label class="field">
+              <span class="label">初始延迟 (ms)</span>
+              <input
+                v-model.number="draft.forwardTcpReconnectInitialMs"
+                type="number"
+                min="100"
+                step="100"
+                :disabled="disabled"
+              />
+            </label>
+            <label class="field">
+              <span class="label">最大延迟 (ms)</span>
+              <input
+                v-model.number="draft.forwardTcpReconnectMaxMs"
+                type="number"
+                min="100"
+                step="100"
+                :disabled="disabled"
+              />
+            </label>
+          </div>
+        </template>
+
+        <template v-else>
+          <label class="field">
+            <span class="label">目标串口</span>
+            <span class="inline">
+              <AppSelect
+                v-model="draft.forwardSerialPortName"
+                class="inline-select"
+                :options="forwardSerialPortOptions"
+                :disabled="disabled"
+                aria-label="目标串口"
+              />
+              <button class="ghost small has-icon" :disabled="disabled" @click="emit('refresh-ports')">
+                <span class="icon icon-arrows-rotate" aria-hidden="true" />
+                刷新
+              </button>
+            </span>
+          </label>
+          <label class="field">
+            <span class="label">波特率</span>
+            <AppCombo
+              v-model="draft.forwardSerialBaudRate"
+              :options="baudOptions"
+              :disabled="disabled"
+              aria-label="转发串口波特率"
+            />
+          </label>
+          <div class="field-grid">
+            <label class="field">
+              <span class="label">数据位</span>
+              <AppSelect
+                v-model="draft.forwardSerialDataBits"
+                :options="dataBitOptions"
+                :disabled="disabled"
+                aria-label="转发串口数据位"
+              />
+            </label>
+            <label class="field">
+              <span class="label">停止位</span>
+              <AppSelect
+                v-model="draft.forwardSerialStopBits"
+                :options="stopBitOptions"
+                :disabled="disabled"
+                aria-label="转发串口停止位"
+              />
+            </label>
+          </div>
+          <div class="field-grid">
+            <label class="field">
+              <span class="label">校验</span>
+              <AppSelect
+                v-model="draft.forwardSerialParity"
+                :options="parityOptions"
+                :disabled="disabled"
+                aria-label="转发串口校验"
+              />
+            </label>
+            <label class="field">
+              <span class="label">流控</span>
+              <AppSelect
+                v-model="draft.forwardSerialFlowControl"
+                :options="flowControlOptions"
+                :disabled="disabled"
+                aria-label="转发串口流控"
+              />
+            </label>
+          </div>
+        </template>
+      </template>
+
+      <template v-else-if="draft.forwardMode === 'server'">
+        <label class="field">
+          <span class="label">监听地址</span>
+          <AppSelect
+            v-model="draft.forwardServerBindAddress"
+            :options="bindAddressOptions(draft.forwardServerBindAddress)"
+            :disabled="disabled"
+            aria-label="转发服务端监听地址"
+          />
+        </label>
+        <label class="field">
+          <span class="label">监听端口</span>
+          <input
+            v-model.number="draft.forwardServerListenPort"
+            type="number"
+            min="1"
+            max="65535"
+            :disabled="disabled"
+          />
+        </label>
+        <p class="forward-hint">
+          接入设备默认接收主通道 TX；RX 在右侧设备列表选择，同一时间最多一台回传。
+        </p>
+      </template>
+
+      <p v-if="forwardIssue" class="forward-error">{{ forwardIssue }}</p>
+    </div>
 
   </section>
 </template>

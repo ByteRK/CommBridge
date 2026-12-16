@@ -11,7 +11,7 @@ import type {
   TransportKind,
 } from './ipc';
 
-/** 串口转发模式：关闭 / 定向转发 / 服务端广播。 */
+/** 转发模式：关闭 / 定向转发 / 服务端广播。 */
 export type ForwardMode = 'off' | 'directed' | 'server';
 /** 定向转发的目标类型。 */
 export type ForwardTargetKind = 'tcpClient' | 'serial';
@@ -62,7 +62,7 @@ export interface TransportDraft {
   wsServerListenPort: number;
   wsServerSubprotocol: string;
 
-  // 串口转发（仅源通道 kind === 'serial' 可用；其他源类型不传 forward）
+  // 转发（仅源通道 kind === 'serial' 或 'tcpClient' 可用；其他源类型不传 forward）
   forwardMode: ForwardMode;
   forwardTargetKind: ForwardTargetKind;
   forwardTcpRemoteHost: string;
@@ -158,9 +158,14 @@ export function createDefaultDraft(): TransportDraft {
   };
 }
 
-/** 服务端模式（TCP/WS，阶段 3 再加入串口转发服务端）才需要连接列表。 */
+/** 服务端模式（TCP/WS）才需要连接列表。 */
 export function supportsConnectionList(kind: TransportKind): boolean {
   return kind === 'tcpServer' || kind === 'wsServer';
+}
+
+/** 支持挂载转发通道的源类型：串口与 TCP 客户端。 */
+export function supportsForwarding(kind: TransportKind): boolean {
+  return kind === 'serial' || kind === 'tcpClient';
 }
 
 function clampInt(value: unknown, min: number, max: number, fallback: number): number {
@@ -410,9 +415,10 @@ function isInvalidPort(value: unknown): boolean {
 
 /**
  * 打开前的前端校验，与后端 validate_against 保持一致的可见提示：
- * 源串口不能作为定向串口目标；地址/端口不能为空。
+ * 源串口不能作为定向串口目标，源 TCP 客户端不能作为定向 TCP 目标；
+ * 地址/端口不能为空。
  */
-export function validateForwardDraft(draft: TransportDraft): string {
+export function validateForwardDraft(draft: TransportDraft, sourceKind: TransportKind): string {
   if (draft.forwardMode === 'off') {
     return '';
   }
@@ -430,7 +436,10 @@ export function validateForwardDraft(draft: TransportDraft): string {
     if (target === '') {
       return '请选择转发目标串口';
     }
-    if (target.toLowerCase() === draft.serialPortName.trim().toLowerCase()) {
+    if (
+      sourceKind === 'serial' &&
+      target.toLowerCase() === draft.serialPortName.trim().toLowerCase()
+    ) {
       return '转发目标串口不能与源串口相同';
     }
     return '';
@@ -440,6 +449,13 @@ export function validateForwardDraft(draft: TransportDraft): string {
   }
   if (isInvalidPort(draft.forwardTcpRemotePort)) {
     return '转发目标端口需在 1-65535 之间';
+  }
+  if (
+    sourceKind === 'tcpClient' &&
+    draft.forwardTcpRemoteHost.trim().toLowerCase() === draft.tcpRemoteHost.trim().toLowerCase() &&
+    Number(draft.forwardTcpRemotePort) === Number(draft.tcpRemotePort)
+  ) {
+    return '转发目标不能与源 TCP 客户端相同';
   }
   return '';
 }

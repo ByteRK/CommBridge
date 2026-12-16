@@ -8,7 +8,7 @@ export interface DisplayBlock {
   roleIndex: number;
   directionIndex: number;
   connectionId: number;
-  /** 后端帧标志（`FRAME_FLAG_*`）：转发服务端 RX 是否真的写入串口。 */
+  /** 后端帧标志（`FRAME_FLAG_*`）：转发服务端 RX 是否真的写入主通道。 */
   flags: number;
   receivedAtMs: number;
   /** 本块最后一个数据片段的时间，用于判断是否属于同一段接收。 */

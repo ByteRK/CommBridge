@@ -13,6 +13,8 @@ import {
 
 const props = defineProps<{
   state: ChannelState;
+  /** 转发源类型名称：串口 / TCP 客户端。 */
+  sourceLabel: string;
   /** 定向转发 / 服务端广播。 */
   modeLabel: string;
   targetSummary: string;
@@ -56,7 +58,7 @@ function handleAutoAllowRxChange(enabled: boolean): void {
 <template>
   <section class="forward-panel">
     <div class="panel-head">
-      <h3>串口转发 <span class="mode-tag">{{ modeLabel }}</span></h3>
+      <h3>{{ sourceLabel }}转发 <span class="mode-tag">{{ modeLabel }}</span></h3>
       <span class="fwd-state" :data-state="state">
         <span class="state-icon">{{ channelStateIcon(state) }}</span>
         {{ channelStateLabel(state) }}

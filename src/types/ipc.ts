@@ -31,7 +31,7 @@ export interface TcpServerConfig {
   kind: 'tcpServer';
   bindAddress: string;
   listenPort: number;
-  /** null/缺省表示不限制连接数；串口转发服务端固定为 1。 */
+  /** null/缺省表示不限制连接数；转发服务端由转发配置决定。 */
   maxConnections?: number | null;
 }
 
@@ -85,7 +85,7 @@ export type TransportConfig =
   | WsClientConfig
   | WsServerConfig;
 
-/** 串口转发的定向目标：TCP 客户端或另一个串口。 */
+/** 转发的定向目标：TCP 客户端或串口。 */
 export type ForwardTarget =
   | {
       kind: 'tcpClient';
@@ -103,7 +103,7 @@ export type ForwardTarget =
       flowControl: 'none' | 'software' | 'hardware';
     };
 
-/** 串口转发的目标通道；源通道必须是串口（primary）。 */
+/** 转发的目标通道；源通道必须是串口或 TCP 客户端（primary）。 */
 export type ForwardConfig =
   | { mode: 'directed'; target: ForwardTarget }
   | { mode: 'server'; target: TcpServerConfig };
@@ -133,9 +133,9 @@ export interface ConnectionInfo {
   state: ConnectionState;
   rxBytes: number;
   txBytes: number;
-  /** 串口转发服务端：是否把串口数据写给该客户端；其他模式恒为 true。 */
+  /** 转发服务端：是否把主通道（串口/TCP 客户端）数据写给该客户端；其他模式恒为 true。 */
   txEnabled: boolean;
-  /** 串口转发服务端：是否把该客户端的 RX 转发给串口；同一时间最多一台。 */
+  /** 转发服务端：是否把该客户端的 RX 转发给主通道；同一时间最多一台。 */
   rxEnabled: boolean;
 }
 
@@ -197,7 +197,7 @@ export interface UiConfig {
   fontSizePx: number;
   /** true 使用系统标题栏；false（默认）使用无边框自绘标题栏。 */
   useSystemTitleBar: boolean;
-  /** 串口转发服务端：新设备接入时自动放行 RX，持有者断开后自动接管。 */
+  /** 转发服务端：新设备接入时自动放行 RX，持有者断开后自动接管。 */
   autoAllowForwardRx: boolean;
 }
 

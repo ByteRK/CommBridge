@@ -18,6 +18,8 @@ const props = defineProps<{
   connections: ConnectionInfo[];
   /** 转发通道的连接列表；转发块同样按 roleIndex 取对应标签。 */
   forwardConnections: ConnectionInfo[];
+  /** 转发源（主通道）名称：串口 / TCP 客户端。 */
+  forwardSourceLabel: string;
 }>();
 
 const emit = defineEmits<{
@@ -405,7 +407,7 @@ function peerLabel(block: DisplayBlock): string {
   return peerLabels.value.get(`${block.roleIndex}:${block.connectionId}`) ?? '';
 }
 
-/** 转发服务端每客户端 RX 的去向：写入串口 / 仅显示；其他数据不标注。 */
+/** 转发服务端每客户端 RX 的去向：写入转发源 / 仅显示；其他数据不标注。 */
 function forwardState(block: DisplayBlock): 'forwarded' | 'only-display' | null {
   if (block.directionIndex !== 0) {
     return null;
@@ -487,14 +489,14 @@ function blockClass(block: DisplayBlock): Record<string, boolean> {
             <span
               v-if="forwardState(row.block) === 'forwarded'"
               class="forward-state is-forwarded"
-              v-tip="'该设备的数据已写入串口'"
+              :v-tip="`该设备的数据已写入${forwardSourceLabel}`"
             >
-              → 串口
+              → {{ forwardSourceLabel }}
             </span>
             <span
               v-else-if="forwardState(row.block) === 'only-display'"
               class="forward-state is-only-display"
-              v-tip="'该设备未开启 RX：数据只显示，未写入串口'"
+              :v-tip="`该设备未开启 RX：数据只显示，未写入${forwardSourceLabel}`"
             >
               仅显示
             </span>

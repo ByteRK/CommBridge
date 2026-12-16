@@ -11,8 +11,8 @@ export const FRAME_KIND_REPLAY_DONE = 4;
 
 /**
  * Entry 帧标志位（帧头 10..12 字节）。
- * 串口转发服务端的 RX 是每客户端互斥开关：未开启 RX 的设备数据只显示、
- * 不写串口，后端用这两个标志告诉前端该块数据的真实去向。
+ * 转发服务端（源为串口或 TCP 客户端）的 RX 是每客户端互斥开关：未开启 RX
+ * 的设备数据只显示、不写主通道，后端用这两个标志告诉前端该块数据的真实去向。
  */
 export const FRAME_FLAG_RX_FORWARDED = 1 << 0;
 export const FRAME_FLAG_RX_FORWARD_SERVER = 1 << 1;

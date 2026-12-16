@@ -1,6 +1,7 @@
 //! Single-owner channel actor. Commands are serialized through one task; the
 //! transport event channel is the only inbound data path. A single active
-//! primary channel may carry one optional forwarding leg (serial forwarding).
+//! primary channel may carry one optional forwarding leg (serial or TCP client
+//! source).
 
 mod events;
 mod handle;
@@ -62,8 +63,8 @@ pub struct ChannelManager {
     /// Monotonic id assigned to each new session; transport events carry it so
     /// the manager can ignore late events from a replaced session.
     next_generation: u64,
-    /// Serial-forwarding server: the client whose RX is currently forwarded to
-    /// the serial port. `None` means every client is display-only.
+    /// Forwarding server: the client whose RX is currently forwarded to the
+    /// primary channel. `None` means every client is display-only.
     forward_rx_owner: Option<ConnectionId>,
     /// When true a newly accepted (or promoted) client automatically receives
     /// RX. Mirrors the "自动放行 RX" checkbox and defaults to on.
@@ -500,7 +501,7 @@ impl ChannelManager {
         self.next_generation
     }
 
-    /// True when the forwarding leg is a TCP server (serial-forward passthrough).
+    /// True when the forwarding leg is a TCP server (server passthrough).
     fn forward_is_server(&self) -> bool {
         self.forward
             .as_ref()
@@ -518,7 +519,7 @@ impl ChannelManager {
         if !self.forward_is_server() {
             return Err(AppError::new(
                 ErrorCode::UnsupportedOperation,
-                "仅串口转发的服务端模式支持设备方向控制",
+                "仅转发的服务端模式支持设备方向控制",
             ));
         }
         let session = self
@@ -856,7 +857,7 @@ fn assign_rx_exclusive(connections: &mut [ConnectionInfo], owner: ConnectionId) 
     }
 }
 
-/// Clients that should receive a serial TX chunk (turn off TX to exclude one).
+/// Clients that should receive a primary TX chunk (turn off TX to exclude one).
 fn enabled_tx_targets(connections: &[ConnectionInfo]) -> Vec<ConnectionId> {
     connections
         .iter()
@@ -865,7 +866,7 @@ fn enabled_tx_targets(connections: &[ConnectionInfo]) -> Vec<ConnectionId> {
         .collect()
 }
 
-/// Only the RX owner of a forwarding server writes back to the serial port.
+/// Only the RX owner of a forwarding server writes back to the primary channel.
 fn rx_forward_allowed(
     is_forward_server: bool,
     owner: Option<ConnectionId>,

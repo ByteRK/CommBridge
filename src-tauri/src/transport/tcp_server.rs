@@ -1,5 +1,5 @@
-//! TCP server supporting multiple simultaneous clients. Serial-forwarding
-//! passthrough reuses this transport with `max_connections = Some(1)`.
+//! TCP server supporting multiple simultaneous clients. Forwarding passthrough
+//! reuses this transport, optionally with `max_connections = Some(1)`.
 
 use std::collections::HashMap;
 use std::net::SocketAddr;

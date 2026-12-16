@@ -68,8 +68,8 @@ pub struct TcpClientConfig {
 pub struct TcpServerConfig {
     pub bind_address: String,
     pub listen_port: u16,
-    /// `None` allows unlimited clients (normal TCP server). Serial-forwarding
-    /// passthrough sets `Some(1)` so its original single-device rule is kept.
+    /// `None` allows unlimited clients (normal TCP server). Forwarding
+    /// passthrough may set `Some(1)` to keep the single-device rule.
     #[serde(default)]
     pub max_connections: Option<usize>,
 }
@@ -136,8 +136,8 @@ impl TransportConfig {
     }
 }
 
-/// Serial forwarding target for directed mode: a TCP client or a second serial
-/// port. Server mode uses a plain TCP server config.
+/// Forwarding target for directed mode: a TCP client or a serial port. Server
+/// mode uses a plain TCP server config.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum ForwardTarget {
@@ -148,7 +148,7 @@ pub enum ForwardTarget {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "mode", rename_all = "camelCase")]
 pub enum ForwardConfig {
-    /// Bidirectional raw passthrough to one TCP client or one second serial port.
+    /// Bidirectional raw passthrough to one TCP client or one serial port.
     Directed { target: ForwardTarget },
     /// Bidirectional raw passthrough to the single device that connects to the
     /// TCP server.
@@ -166,22 +166,38 @@ impl ForwardConfig {
         }
     }
 
-    /// Serial forwarding is only valid when the primary channel is a serial
-    /// port and the directed target is not the same serial port.
+    /// Forwarding is supported from a serial port or a TCP client. A directed
+    /// target may not be the same endpoint as the source channel.
     pub fn validate_against(&self, source: &TransportConfig) -> Result<(), String> {
-        let TransportConfig::Serial(source_serial) = source else {
-            return Err("串口转发的源通道必须是串口".to_string());
-        };
-        if let Self::Directed {
-            target: ForwardTarget::Serial(target),
-        } = self
-        {
-            if source_serial
-                .port_name
-                .eq_ignore_ascii_case(&target.port_name)
-            {
-                return Err("转发目标串口不能与源串口相同".to_string());
+        match source {
+            TransportConfig::Serial(source_serial) => {
+                if let Self::Directed {
+                    target: ForwardTarget::Serial(target),
+                } = self
+                {
+                    if source_serial
+                        .port_name
+                        .eq_ignore_ascii_case(&target.port_name)
+                    {
+                        return Err("转发目标串口不能与源串口相同".to_string());
+                    }
+                }
             }
+            TransportConfig::TcpClient(source_client) => {
+                if let Self::Directed {
+                    target: ForwardTarget::TcpClient(target),
+                } = self
+                {
+                    if source_client
+                        .remote_host
+                        .eq_ignore_ascii_case(&target.remote_host)
+                        && source_client.remote_port == target.remote_port
+                    {
+                        return Err("转发目标不能与源 TCP 客户端相同".to_string());
+                    }
+                }
+            }
+            _ => return Err("仅串口和 TCP 客户端支持转发".to_string()),
         }
         Ok(())
     }
@@ -190,7 +206,8 @@ impl ForwardConfig {
 #[cfg(test)]
 mod tests {
     use super::{
-        FlowControl, ForwardConfig, ForwardTarget, Parity, SerialConfig, StopBits, TransportConfig,
+        FlowControl, ForwardConfig, ForwardTarget, Parity, ReconnectConfig, SerialConfig,
+        StopBits, TcpClientConfig, TransportConfig,
     };
 
     fn serial(port_name: &str) -> SerialConfig {
@@ -204,8 +221,20 @@ mod tests {
         }
     }
 
+    fn tcp_client(remote_host: &str, remote_port: u16) -> TcpClientConfig {
+        TcpClientConfig {
+            remote_host: remote_host.to_string(),
+            remote_port,
+            reconnect: ReconnectConfig {
+                enabled: true,
+                initial_delay_ms: 1000,
+                max_delay_ms: 10000,
+            },
+        }
+    }
+
     #[test]
-    fn forward_requires_serial_source() {
+    fn forward_allows_serial_and_tcp_client_sources() {
         let forward = ForwardConfig::Server {
             target: super::TcpServerConfig {
                 bind_address: "0.0.0.0".to_string(),
@@ -219,6 +248,15 @@ mod tests {
             max_connections: None,
         });
         assert!(forward.validate_against(&tcp_source).is_err());
+        let tcp_client_source = TransportConfig::TcpClient(tcp_client("127.0.0.1", 9000));
+        assert!(forward.validate_against(&tcp_client_source).is_ok());
+        let udp_source = TransportConfig::Udp(super::UdpConfig {
+            bind_address: "0.0.0.0".to_string(),
+            bind_port: 8000,
+            remote_host: "127.0.0.1".to_string(),
+            remote_port: 9000,
+        });
+        assert!(forward.validate_against(&udp_source).is_err());
         let serial_source = TransportConfig::Serial(serial("COM4"));
         assert!(forward.validate_against(&serial_source).is_ok());
     }
@@ -235,16 +273,25 @@ mod tests {
         };
         assert!(other.validate_against(&source).is_ok());
         let tcp_target = ForwardConfig::Directed {
-            target: ForwardTarget::TcpClient(super::TcpClientConfig {
-                remote_host: "127.0.0.1".to_string(),
-                remote_port: 7000,
-                reconnect: super::ReconnectConfig {
-                    enabled: true,
-                    initial_delay_ms: 1000,
-                    max_delay_ms: 10000,
-                },
-            }),
+            target: ForwardTarget::TcpClient(tcp_client("127.0.0.1", 7000)),
         };
         assert!(tcp_target.validate_against(&source).is_ok());
+    }
+
+    #[test]
+    fn tcp_client_source_rejects_same_directed_target() {
+        let source = TransportConfig::TcpClient(tcp_client("127.0.0.1", 9000));
+        let same = ForwardConfig::Directed {
+            target: ForwardTarget::TcpClient(tcp_client("127.0.0.1", 9000)),
+        };
+        assert!(same.validate_against(&source).is_err());
+        let other = ForwardConfig::Directed {
+            target: ForwardTarget::TcpClient(tcp_client("127.0.0.1", 7000)),
+        };
+        assert!(other.validate_against(&source).is_ok());
+        let serial_target = ForwardConfig::Directed {
+            target: ForwardTarget::Serial(serial("COM4")),
+        };
+        assert!(serial_target.validate_against(&source).is_ok());
     }
 }

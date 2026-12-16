@@ -1,4 +1,4 @@
-//! Transport-event routing, receive buffering and serial-forward passthrough.
+//! Transport-event routing, receive buffering and forwarding passthrough.
 
 use bytes::Bytes;
 use tauri::Emitter;
@@ -142,8 +142,8 @@ impl ChannelManager {
             ChannelRole::Primary => self.forward.is_some(),
             ChannelRole::Forward => self.primary.is_some(),
         };
-        // Only the RX owner of a forwarding server writes back to the serial
-        // port. Every other client is still displayed and counted; the display
+        // Only the RX owner of a forwarding server writes back to the primary
+        // channel. Every other client is still displayed and counted; the display
         // frame carries the fate so the UI can mark it.
         let forward_server = role == ChannelRole::Forward && self.forward_is_server();
         let rx_allowed = role != ChannelRole::Forward
@@ -431,9 +431,9 @@ impl ChannelManager {
             ChannelRole::Forward => ChannelRole::Primary,
         };
 
-        // Serial -> clients: honour every client's TX switch. Sending one copy
+        // Primary -> clients: honour every client's TX switch. Sending one copy
         // per enabled client keeps per-device byte counters accurate; the
-        // overall serial-side statistics are already counted once on the
+        // overall primary-side statistics are already counted once on the
         // primary session.
         if target_role == ChannelRole::Forward && self.forward_is_server() {
             let ids: Vec<ConnectionId> = self
@@ -716,8 +716,8 @@ fn push_utf8_display_text(output: &mut String, text: &str) {
 }
 
 /// Display annotation bits for one received chunk. Only forwarding-server
-/// traffic is annotated: RX there is exclusive and toggled per client, so the
-/// receive window must show whether the chunk actually reached the serial port.
+    /// traffic is annotated: RX there is exclusive and toggled per client, so the
+    /// receive window must show whether the chunk actually reached the primary channel.
 fn rx_display_flags(forward_server: bool, forwarded: bool) -> u16 {
     if !forward_server {
         return 0;
